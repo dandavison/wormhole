@@ -561,14 +561,21 @@ fn available_projects_from_paths(
 /// Look up the canonical name for a project path, respecting search-path precedence.
 /// Falls back to the directory name if the path isn't in any search path.
 pub fn canonical_project_name(path: &Path) -> CanonicalName {
+    canonical_project_name_from(path, &available_projects())
+}
+
+fn canonical_project_name_from(
+    path: &Path,
+    available: &std::collections::BTreeMap<CanonicalName, PathBuf>,
+) -> CanonicalName {
     let dir_name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("")
         .to_string();
-    for (name, available_path) in available_projects() {
+    for (name, available_path) in available {
         if available_path == path {
-            return name;
+            return name.clone();
         }
     }
     CanonicalName::new(dir_name)
@@ -595,6 +602,17 @@ mod tests {
             .current_dir(path)
             .output()
             .unwrap();
+    }
+
+    #[test]
+    fn unregistered_path_does_not_take_a_registered_projects_name() {
+        let available = std::collections::BTreeMap::from([(
+            CanonicalName::new("delta".to_string()),
+            PathBuf::from("/src/delta"),
+        )]);
+        let name = canonical_project_name_from(Path::new("/tmp/w/delta"), &available);
+        assert_ne!(name.as_str(), "delta");
+        assert!(!available.contains_key(name.as_str()));
     }
 
     #[test]

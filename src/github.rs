@@ -385,6 +385,28 @@ pub fn get_repo_name(project: &Project) -> Option<String> {
     fetch_repo_name(&project.working_tree())
 }
 
+/// The URL of the project's PR: the one it was created to review, else the one `wormhole refresh`
+/// found for its branch.
+pub fn pr_url(project: &Project) -> Option<String> {
+    project
+        .kv
+        .get("review_pr_url")
+        .cloned()
+        .or_else(|| project.cached.pr.as_ref().map(|pr| pr.url.clone()))
+}
+
+/// The URL of a file's line in a PR's diff. GitHub identifies a file in the diff by the SHA-256 of
+/// its repo-relative path; `R` is the line's number in the new version of the file.
+pub fn pr_file_line_url(pr_url: &str, relative_path: &str, line: Option<usize>) -> String {
+    use sha2::{Digest, Sha256};
+    let hash: String = Sha256::digest(relative_path.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let line = line.map(|n| format!("R{n}")).unwrap_or_default();
+    format!("{}/files#diff-{hash}{line}", pr_url.trim_end_matches('/'))
+}
+
 /// Refresh GitHub info by fetching from gh CLI
 pub fn refresh_github_info(project: &mut Project) {
     project.cached.github_pr = fetch_pr_number(&project.working_tree());

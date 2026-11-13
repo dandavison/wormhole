@@ -81,6 +81,9 @@ pub struct QueryParams {
     pub cmd: Option<String>,
     pub pid: Option<u32>,
     pub cwd: Option<String>,
+    /// `land-in=github-pr`: go to the file's line in the project's PR on GitHub rather than
+    /// opening the file locally.
+    pub github_pr: bool,
 }
 
 pub async fn service(req: Request<Body>) -> Result<Response<Body>, Infallible> {
@@ -344,6 +347,11 @@ async fn route_with_params(
 }
 
 fn route_file_or_github(path: &str, params: &QueryParams) -> Response<Body> {
+    if params.github_pr {
+        if let Some(absolute_path) = path.strip_prefix("/file/") {
+            return redirect_to_github_pr(absolute_path, params.line);
+        }
+    }
     if let Some((Some(project_path), mutation, land_in)) =
         determine_requested_operation(path, params.line, params.land_in.clone())
     {
@@ -364,6 +372,45 @@ fn route_file_or_github(path: &str, params: &QueryParams) -> Response<Body> {
             .body(Body::empty())
             .unwrap()
     }
+}
+
+fn redirect_to_github_pr(absolute_path: &str, line: Option<usize>) -> Response<Body> {
+    let projects = projects::lock();
+    let Some(project_path) = ProjectPath::from_absolute_path(absolute_path, line, &projects) else {
+        return not_found(&format!("{absolute_path} is not in a wormhole project"));
+    };
+    let project = &project_path.project;
+    let Some(pr_url) = crate::github::pr_url(project) else {
+        return not_found(&format!(
+            "No PR known for {}; `wormhole refresh` looks for one",
+            project.repo_name
+        ));
+    };
+    let (file, line) = project_path.relative_path.unwrap_or_default();
+    let working_tree =
+        std::fs::canonicalize(project.working_tree()).unwrap_or_else(|_| project.working_tree());
+    let file = std::fs::canonicalize(&file).unwrap_or(file);
+    let Ok(relative) = file.strip_prefix(&working_tree) else {
+        return not_found(&format!(
+            "{} is not under {}",
+            file.display(),
+            working_tree.display()
+        ));
+    };
+    let redirect_to = crate::github::pr_file_line_url(&pr_url, &relative.to_string_lossy(), line);
+    ps!("Redirecting to: {}", redirect_to);
+    Response::builder()
+        .status(StatusCode::FOUND)
+        .header(header::LOCATION, redirect_to)
+        .body(Body::empty())
+        .unwrap()
+}
+
+fn not_found(message: &str) -> Response<Body> {
+    Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .body(Body::from(message.to_string()))
+        .unwrap()
 }
 
 fn determine_requested_operation(
@@ -660,10 +707,12 @@ impl QueryParams {
             cmd: None,
             pid: None,
             cwd: None,
+            github_pr: false,
         };
         if let Some(query) = query {
             for (key, val) in form_urlencoded::parse(query.as_bytes()) {
                 match key.to_lowercase().as_str() {
+                    "land-in" if val.eq_ignore_ascii_case("github-pr") => params.github_pr = true,
                     "land-in" => {
                         params.land_in = match val.to_lowercase().as_str() {
                             "terminal" | "terminal-only" => Some(LandIn::TerminalOnly),

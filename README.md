@@ -256,7 +256,7 @@ wormhole completion bash                # Generate shell completions
 | GET    | `/kv`                         | List all KV                       |
 | POST   | `/terminal/run`               | Run a command in a pane of a project, in a named directory (`?project=&cwd=&cmd=&pid=`) |
 
-Query params: `land-in=terminal|editor|terminal-only|none`, `line=N`, `home-project=<project>`, `branch=<branch>`, `active=true`, `current=true`, `completed=true`, `dry-run=true`, `sync=true`, `pwd=<path>`, `run=<id>`, `offset=N`, `role=<role>`, `wait=N`, `remove=true`, `cmd=<command>`, `cwd=<path>`, `pid=N`
+Query params: `land-in=terminal|editor|terminal-only|none|github-pr` (`github-pr` with `/file/<path>`: redirect to that line in the project's PR), `line=N`, `home-project=<project>`, `branch=<branch>`, `active=true`, `current=true`, `completed=true`, `dry-run=true`, `sync=true`, `pwd=<path>`, `run=<id>`, `offset=N`, `role=<role>`, `wait=N`, `remove=true`, `cmd=<command>`, `cwd=<path>`, `pid=N`
 
 ## Message Intents
 
@@ -397,6 +397,7 @@ Install the Chrome extension as an unpacked extension from `chrome-extension/`
 
 **Terminal hyperlinks:**
 Tools like [delta](https://dandavison.github.io/delta/) and [ripgrep](https://github.com/BurntSushi/ripgrep) emit OSC 8 hyperlinks. Configure them to use `http://localhost:7117/file/` URLs.
+With `?land-in=github-pr` the link goes to that line in the project's GitHub PR instead, e.g. delta's `hyperlinks-file-link-format = "http://wormhole:7117/file/{path}:{line}?land-in=github-pr"`.
 
 ## Shell Integration
 

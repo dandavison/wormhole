@@ -578,7 +578,20 @@ fn canonical_project_name_from(
             return name.clone();
         }
     }
-    CanonicalName::new(dir_name)
+    // A name already used by a registered project gets ancestor directory names
+    // as a prefix until it is unique, as for a clash between search paths.
+    let mut name = dir_name;
+    let ancestor_names = path
+        .ancestors()
+        .skip(1)
+        .filter_map(|p| p.file_name().and_then(|n| n.to_str()));
+    for ancestor_name in ancestor_names {
+        if !available.contains_key(name.as_str()) {
+            break;
+        }
+        name = format!("{ancestor_name}-{name}");
+    }
+    CanonicalName::new(name)
 }
 
 pub fn resolve_project_name(name: &str) -> Option<(CanonicalName, PathBuf)> {

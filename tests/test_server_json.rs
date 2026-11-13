@@ -278,3 +278,38 @@ fn test_poll_current_empty_string_treated_as_none() {
         "Empty current= should behave same as no current param"
     );
 }
+
+#[test]
+fn test_file_link_lands_on_the_line_in_the_projects_pr() {
+    let test = harness::WormholeTest::new(18929);
+
+    let proj = format!("{}github-pr-link", harness::TEST_PREFIX);
+    let dir = format!("/tmp/{}", proj);
+    init_git_repo(&dir);
+    std::fs::create_dir_all(format!("{}/src", dir)).unwrap();
+    std::fs::write(format!("{}/src/a.go", dir), "package a\n").unwrap();
+    test.create_project(&dir, &proj);
+    test.http_put(
+        &format!("/kv/{}/review_pr_url", proj),
+        "https://github.com/o/r/pull/7",
+    )
+    .unwrap();
+
+    let (_, headers) = test
+        .http_get_with_header(
+            &format!("/file{}/src/a.go:12?land-in=github-pr", dir),
+            "Accept: */*",
+        )
+        .unwrap();
+
+    // GitHub's anchor for a line of a PR's diff is the SHA-256 of the file's repo-relative path,
+    // followed by R and the line number in the new version of the file.
+    let sha256_of_src_a_go = "b2eedc85626e3bee5b3ec62bcbfa690a55a361e224785429ca4b9926904d3431";
+    let expected = format!("https://github.com/o/r/pull/7/files#diff-{sha256_of_src_a_go}R12");
+    assert!(
+        headers
+            .lines()
+            .any(|l| l.eq_ignore_ascii_case(&format!("location: {expected}"))),
+        "Expected a redirect to {expected}; got headers:\n{headers}"
+    );
+}

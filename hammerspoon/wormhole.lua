@@ -240,13 +240,15 @@ function M.focusDashboard()
     hs.osascript.javascript(script)
 end
 
-local dashboardTap = nil
+local rightOptionTap = nil
 
-function M.bindDashboardKey()
+-- Run action when right option is pressed and released with no other key in
+-- between, so that it still works as a modifier.
+function M.onRightOptionTap(action)
     local wasRightAlt = false
     local otherKeyPressed = false
 
-    dashboardTap = hs.eventtap.new({
+    rightOptionTap = hs.eventtap.new({
         hs.eventtap.event.types.flagsChanged,
         hs.eventtap.event.types.keyDown
     }, function(event)
@@ -270,7 +272,7 @@ function M.bindDashboardKey()
             otherKeyPressed = false
         elseif wasRightAlt and not flags.alt then
             if not otherKeyPressed then
-                M.focusDashboard()
+                action()
             end
             wasRightAlt = false
             otherKeyPressed = false
@@ -278,10 +280,12 @@ function M.bindDashboardKey()
 
         return false
     end)
-    dashboardTap:start()
+    rightOptionTap:start()
 end
 
-function M.bindKeys(keymap)
+-- opts.dashboard = false leaves right option for the caller to bind with
+-- onRightOptionTap; otherwise tapping it focuses the dashboard.
+function M.bindKeys(keymap, opts)
     M.bindSelect({ "cmd" }, "f13")
     hs.hotkey.bind({ "cmd", "control" }, "left", M.previous)
     hs.hotkey.bind({ "cmd", "control" }, "right", M.next)
@@ -291,7 +295,9 @@ function M.bindKeys(keymap)
     hs.hotkey.bind({ "cmd", "alt" }, "k", M.createHotkeyOverlay(keymap))
     M.bindProjectHotkeys(keymap)
     ring.bind()
-    M.bindDashboardKey()
+    if not (opts and opts.dashboard == false) then
+        M.onRightOptionTap(M.focusDashboard)
+    end
 end
 
 return M

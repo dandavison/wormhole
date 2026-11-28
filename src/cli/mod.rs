@@ -255,6 +255,20 @@ pub enum ProjectCommand {
         #[arg(add = ArgValueCompleter::new(complete_projects))]
         name: Option<String>,
     },
+    /// Rename a repo's directory and its task worktrees (the project must be closed)
+    ///
+    /// Prints each moved directory as OLD<tab>NEW, for tools that record paths:
+    ///   wormhole project rename gitu delta-tui | agent sessions relocate -
+    Rename {
+        /// Repo to rename
+        #[arg(add = ArgValueCompleter::new(complete_projects))]
+        name: String,
+        /// New directory name
+        new_name: String,
+        /// Print the moves without making them
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -711,6 +725,11 @@ pub fn run(command: Command) -> Result<(), String> {
                 client.kv_delete(&name, "status")?;
                 Ok(())
             }
+            ProjectCommand::Rename {
+                name,
+                new_name,
+                dry_run,
+            } => project::rename(&name, &new_name, dry_run),
         },
 
         Command::Open {

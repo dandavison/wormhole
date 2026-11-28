@@ -459,6 +459,59 @@ pub(super) fn for_each(
     Ok(())
 }
 
+pub(super) fn rename(name: &str, new_name: &str, dry_run: bool) -> Result<(), String> {
+    let (_, repo_path) = crate::config::resolve_project_name(name)
+        .ok_or_else(|| format!("No repo named {:?}", name))?;
+    let worktree_dir = crate::config::worktree_dir();
+    let moves = crate::rename::rename_repo(&repo_path, new_name, worktree_dir, true)?;
+    if !dry_run {
+        let users = processes_in(&moves.iter().map(|m| m.from.as_path()).collect::<Vec<_>>())?;
+        if !users.is_empty() {
+            return Err(format!(
+                "These processes are running in directories that would move:\n{}",
+                users.join("\n")
+            ));
+        }
+        crate::rename::rename_repo(&repo_path, new_name, worktree_dir, false)?;
+    }
+    for m in &moves {
+        println!("{}\t{}", m.from.display(), m.to.display());
+    }
+    if !dry_run {
+        eprintln!(
+            "Restart the server (`wormhole server start`): it keeps the old projects in memory."
+        );
+    }
+    Ok(())
+}
+
+/// `pid command cwd` for each process whose cwd is in one of `dirs`.
+fn processes_in(dirs: &[&std::path::Path]) -> Result<Vec<String>, String> {
+    let output = std::process::Command::new("lsof")
+        .args(["-d", "cwd", "-F", "pcn"])
+        .output()
+        .map_err(|e| format!("lsof failed to run: {}", e))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let (mut pid, mut command) = ("", "");
+    let mut found = vec![];
+    for line in stdout.lines() {
+        match line.split_at_checked(1) {
+            Some(("p", rest)) => pid = rest,
+            Some(("c", rest)) => command = rest,
+            Some(("n", cwd)) => {
+                if dirs
+                    .iter()
+                    .any(|d| std::path::Path::new(cwd).starts_with(d))
+                {
+                    found.push(format!("{} {} {}", pid, command, cwd));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

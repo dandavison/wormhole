@@ -8,13 +8,196 @@ pub struct Move {
 }
 
 /// Rename the repo at `repo_path` to `new_name`, with its task worktrees.
+///
+/// The repo directory and `<worktree_dir>/<old>` are renamed, and inside the
+/// latter each `<task>/<old>` becomes `<task>/<new>`, including task
+/// directories that git no longer lists. Then git's links between the repo and
+/// its worktrees are repaired, kv files are renamed to the new project keys,
+/// `.task/CLAUDE.md` files are given the new key, and editor workspace files
+/// are deleted (wormhole writes them again on open; the editor's state for the
+/// old workspaces is lost).
+///
+/// Returns the moves, most specific first, for tools that record paths (agent
+/// sessions, for one) to follow. Nothing checks that no process is using the
+/// directories, and a running wormhole server goes on holding the old projects.
 pub fn rename_repo(
-    _repo_path: &Path,
-    _new_name: &str,
-    _worktree_dir: &Path,
-    _dry_run: bool,
+    repo_path: &Path,
+    new_name: &str,
+    worktree_dir: &Path,
+    dry_run: bool,
 ) -> Result<Vec<Move>, String> {
-    Err("not implemented".into())
+    let old_name = repo_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("{} has no name", repo_path.display()))?
+        .to_string();
+    if new_name.is_empty() || new_name.contains('/') || new_name == old_name {
+        return Err(format!("Invalid new name {:?}", new_name));
+    }
+    let new_repo = repo_path.with_file_name(new_name);
+    let old_base = worktree_dir.join(&old_name);
+    let new_base = worktree_dir.join(new_name);
+    for taken in [&new_repo, &new_base] {
+        if taken.exists() {
+            return Err(format!("{} already exists", taken.display()));
+        }
+    }
+
+    let tasks = task_dirs(&old_base, &old_name)?;
+    let mut moves: Vec<Move> = tasks
+        .iter()
+        .map(|task| Move {
+            from: old_base.join(task).join(&old_name),
+            to: new_base.join(task).join(new_name),
+        })
+        .collect();
+    moves.insert(
+        0,
+        Move {
+            from: repo_path.to_path_buf(),
+            to: new_repo.clone(),
+        },
+    );
+    if old_base.exists() {
+        moves.push(Move {
+            from: old_base.clone(),
+            to: new_base.clone(),
+        });
+    }
+    if dry_run {
+        return Ok(moves);
+    }
+
+    let worktrees = crate::git::list_worktrees(repo_path);
+    rename(repo_path, &new_repo)?;
+    if old_base.exists() {
+        rename(&old_base, &new_base)?;
+        for task in &tasks {
+            rename(
+                &new_base.join(task).join(&old_name),
+                &new_base.join(task).join(new_name),
+            )?;
+        }
+    }
+
+    let moved_worktrees: Vec<PathBuf> = worktrees
+        .iter()
+        .filter(|w| w.path != repo_path)
+        .map(|w| moved(&w.path, &moves))
+        .filter(|p| p.exists())
+        .collect();
+    repair_worktrees(&new_repo, &moved_worktrees)?;
+
+    for task in &tasks {
+        retarget_task_instructions(&new_base.join(task).join(new_name), &old_name, new_name)?;
+    }
+    let state = crate::git::git_common_dir(&new_repo).join("wormhole");
+    rename_kv_files(&state.join("kv"), &old_name, new_name)?;
+    delete_workspaces(&state.join("workspaces"), &old_name)?;
+    Ok(moves)
+}
+
+/// Names of the directories under `base` that hold a task worktree directory
+/// named `repo`, sorted.
+fn task_dirs(base: &Path, repo: &str) -> Result<Vec<String>, String> {
+    if !base.exists() {
+        return Ok(vec![]);
+    }
+    let entries = std::fs::read_dir(base).map_err(|e| format!("{}: {}", base.display(), e))?;
+    let mut tasks: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.path().join(repo).is_dir())
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .collect();
+    tasks.sort();
+    Ok(tasks)
+}
+
+/// Where `path` is after `moves`, which are most specific first.
+fn moved(path: &Path, moves: &[Move]) -> PathBuf {
+    for m in moves {
+        if let Ok(rest) = path.strip_prefix(&m.from) {
+            return m.to.join(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
+fn rename(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::rename(from, to)
+        .map_err(|e| format!("rename {} -> {}: {}", from.display(), to.display(), e))
+}
+
+fn repair_worktrees(repo: &Path, worktrees: &[PathBuf]) -> Result<(), String> {
+    if worktrees.is_empty() {
+        return Ok(());
+    }
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["worktree", "repair"])
+        .args(worktrees)
+        .output()
+        .map_err(|e| format!("git worktree repair failed to run: {}", e))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
+}
+
+/// `.task/CLAUDE.md` asks the agent to print the project key.
+fn retarget_task_instructions(worktree: &Path, old: &str, new: &str) -> Result<(), String> {
+    let path = worktree.join(".task/CLAUDE.md");
+    let Ok(content) = std::fs::read_to_string(&path) else {
+        return Ok(());
+    };
+    let retargeted = content.replace(
+        &format!("\u{1F4D6} {}:", old),
+        &format!("\u{1F4D6} {}:", new),
+    );
+    if retargeted != content {
+        std::fs::write(&path, retargeted).map_err(|e| format!("{}: {}", path.display(), e))?;
+    }
+    Ok(())
+}
+
+/// kv files are named `<repo>.json` and `<repo>_<branch>.json` (see `kv::kv_file`).
+fn rename_kv_files(dir: &Path, old: &str, new: &str) -> Result<(), String> {
+    for name in file_names(dir)? {
+        let rest = name
+            .strip_prefix(old)
+            .filter(|rest| *rest == ".json" || rest.starts_with('_'));
+        if let Some(rest) = rest {
+            rename(&dir.join(&name), &dir.join(format!("{}{}", new, rest)))?;
+        }
+    }
+    Ok(())
+}
+
+/// Workspace files are named `<repo>.code-workspace` and `<repo>:<branch>.code-workspace`.
+fn delete_workspaces(dir: &Path, old: &str) -> Result<(), String> {
+    for name in file_names(dir)? {
+        let ours = name
+            .strip_prefix(old)
+            .is_some_and(|rest| rest == ".code-workspace" || rest.starts_with(':'));
+        if ours {
+            let path = dir.join(&name);
+            std::fs::remove_file(&path).map_err(|e| format!("{}: {}", path.display(), e))?;
+        }
+    }
+    Ok(())
+}
+
+fn file_names(dir: &Path) -> Result<Vec<String>, String> {
+    if !dir.exists() {
+        return Ok(vec![]);
+    }
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
+    Ok(entries
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .collect())
 }
 
 #[cfg(test)]

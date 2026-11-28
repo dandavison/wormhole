@@ -155,6 +155,15 @@ impl<'a> Projects<'a> {
     }
 
     pub fn add_project(&mut self, project: Project) {
+        self.insert_project(project, true);
+    }
+
+    /// Register a project in the store and ring without displacing `current()`.
+    pub fn add_project_background(&mut self, project: Project) {
+        self.insert_project(project, false);
+    }
+
+    fn insert_project(&mut self, project: Project, front: bool) {
         if Some(project.repo_path.as_path()) == dirs::home_dir().as_deref() {
             return;
         }
@@ -166,7 +175,11 @@ impl<'a> Projects<'a> {
             changed = true;
         }
         if !self.0.ring.contains(&key) {
-            self.0.ring.push_front(key);
+            if front {
+                self.0.ring.push_front(key);
+            } else {
+                self.0.ring.push_back(key);
+            }
             changed = true;
         }
         if changed {

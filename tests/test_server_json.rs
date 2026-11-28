@@ -313,3 +313,66 @@ fn test_file_link_lands_on_the_line_in_the_projects_pr() {
         "Expected a redirect to {expected}; got headers:\n{headers}"
     );
 }
+
+#[test]
+fn test_project_create_without_switching_tmux_or_ring_current() {
+    let test = harness::WormholeTest::new(18930);
+
+    let proj = format!("{}create-home", harness::TEST_PREFIX);
+    let dir = format!("/tmp/{}", proj);
+    let branch = format!("{}agent-wt", harness::TEST_PREFIX);
+    let branch2 = format!("{}agent-wt-2", harness::TEST_PREFIX);
+
+    init_git_repo(&dir);
+    test.create_project(&dir, &proj);
+    test.assert_tmux_window(&proj);
+
+    // Create task via `wormhole project create repo:branch`
+    let store_key = test.task_store_key(&branch, &proj);
+    let expected_path = test.task_worktree_path(&proj, &branch);
+    let out = test
+        .cli(&format!("wormhole project create '{}'", store_key))
+        .unwrap();
+    assert_eq!(out.trim(), expected_path);
+    assert!(
+        std::path::Path::new(&expected_path).join(".task/CLAUDE.md").exists(),
+        "Worktree should be set up with .task/CLAUDE.md"
+    );
+
+    // Must NOT have opened a tmux window or switched away from `proj`
+    assert!(!test.tmux_window_exists(&store_key));
+    assert_eq!(test.get_tmux_window_name(), proj);
+
+    // Must NOT have displaced `current` in the ring
+    let (body, _) = test
+        .http_get_with_header("/project/current/poll", "Prefer: wait=1")
+        .unwrap();
+    let poll: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(poll["current"].as_str(), Some(proj.as_str()));
+
+    // Task must be registered and visible in `/project/list`
+    assert!(test.task_in_list(&proj, &branch));
+
+    // `--output json` returns structured project_key + path (and is idempotent)
+    let json_out = test
+        .cli(&format!(
+            "wormhole project create '{}' --output json",
+            store_key
+        ))
+        .unwrap();
+    let parsed: Value = serde_json::from_str(&json_out).expect("Should be valid JSON");
+    assert_eq!(parsed["project_key"].as_str(), Some(store_key.as_str()));
+    assert_eq!(parsed["path"].as_str(), Some(expected_path.as_str()));
+
+    // Bare branch with `--home-project` also works without touching tmux
+    let expected_path_2 = test.task_worktree_path(&proj, &branch2);
+    let out2 = test
+        .cli(&format!(
+            "wormhole project create '{}' --home-project '{}'",
+            branch2, proj
+        ))
+        .unwrap();
+    assert_eq!(out2.trim(), expected_path_2);
+    assert!(!test.tmux_window_exists(&test.task_store_key(&branch2, &proj)));
+    assert_eq!(test.get_tmux_window_name(), proj);
+}

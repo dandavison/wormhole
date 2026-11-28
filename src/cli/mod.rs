@@ -214,6 +214,21 @@ pub enum ProjectCommand {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
+    /// Create a task worktree without switching tmux or editor
+    Create {
+        /// Task (repo:branch or :branch), PR/issue URL, owner/repo#N, PR number (#N), or JIRA key/URL
+        #[arg(add = ArgValueCompleter::new(complete_projects))]
+        target: String,
+        /// Home project for a worktree created from a PR/issue/JIRA reference (or :branch)
+        #[arg(short = 'p', long, add = ArgValueCompleter::new(complete_projects))]
+        home_project: Option<String>,
+        /// Show what would be created without creating it
+        #[arg(long)]
+        dry_run: bool,
+        /// Output format: text (default, prints worktree path) or json
+        #[arg(short, long, default_value = "text")]
+        output: String,
+    },
     /// Create projects from current sprint issues
     CreateFromSprint,
     /// Create projects from GitHub PRs requesting your review
@@ -670,6 +685,12 @@ pub fn run(command: Command) -> Result<(), String> {
                 }
                 Ok(())
             }
+            ProjectCommand::Create {
+                target,
+                home_project,
+                dry_run,
+                output,
+            } => task::project_create(&client, &target, home_project, dry_run, &output),
             ProjectCommand::CreateFromSprint => task::task_create_from_sprint(&client),
             ProjectCommand::CreateFromReviewRequests { dry_run } => {
                 task::task_create_from_review_requests(&client, dry_run)

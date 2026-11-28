@@ -334,85 +334,118 @@ fn find_task_by_jira_key(
     Ok(None)
 }
 
-/// Get existing task info by project key
-fn get_task_info(client: &Client, repo: &str, branch: &str) -> Result<Option<String>, String> {
-    let store_key = format!("{}:{}", repo, branch);
-    match client.kv_get(&store_key, "jira_key") {
-        Ok(jira_key) => Ok(Some(jira_key)),
-        Err(_) => Ok(None),
-    }
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(super) struct CreatedTask {
+    pub project_key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
-pub(super) fn task_create(
+pub(super) struct CreateOptions {
+    pub home_project: Option<String>,
+    pub dry_run: bool,
+    /// Allow interactive prompts (e.g. JIRA home/branch selection).
+    pub interactive: bool,
+    /// Keep stdout clean for machine/script output (e.g. `project create`).
+    pub quiet_stdout: bool,
+}
+
+pub(super) fn project_create(
     client: &Client,
     target: &str,
     home_project: Option<String>,
-    land_in: Option<String>,
     dry_run: bool,
+    output: &str,
 ) -> Result<(), String> {
-    // GitHub PR/issue and bare PR numbers resolve entirely server-side, which
-    // does its own refresh; only the JIRA / repo:branch flows below read the
-    // local task list during parsing and need it refreshed first.
-    let server_resolved = crate::github::parse_github_ref(target).is_some()
-        || target
-            .strip_prefix('#')
-            .unwrap_or(target)
-            .parse::<u64>()
-            .is_ok();
-    if !server_resolved {
+    let created = create(
+        client,
+        target,
+        &CreateOptions {
+            home_project,
+            dry_run,
+            interactive: false,
+            quiet_stdout: true,
+        },
+    )?;
+    if let Some(created) = created {
+        if output == "json" {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&created).map_err(|e| e.to_string())?
+            );
+        } else if let Some(ref path) = created.path {
+            println!("{}", path);
+        } else {
+            println!("{}", created.project_key);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn create(
+    client: &Client,
+    target: &str,
+    opts: &CreateOptions,
+) -> Result<Option<CreatedTask>, String> {
+    // Only the JIRA flow reads the local task list during parsing and needs it
+    // refreshed first; GitHub refs and repo:branch resolve server-side.
+    if crate::handlers::describe::parse_jira_key_or_url(target).is_some() {
         let _ = client.post("/project/refresh-tasks");
     }
 
-    // Parse target to determine what we're working with
-    let (create_target, existing_task) = parse_create_target(client, target)?;
+    let (create_target, existing_task) =
+        parse_create_target(client, target, opts.home_project.as_deref())?;
 
     // GitHub ref (PR or issue): non-interactive flow via server
     if let CreateTarget::GithubRef(ref github_ref) = create_target {
-        return task_create_from_github_ref(
-            client,
-            github_ref,
-            home_project.as_deref(),
-            land_in,
-            dry_run,
-        );
+        return create_from_github_ref(client, github_ref, opts);
     }
 
-    // Get JIRA info if we have a JIRA key
-    let (jira_key, jira_issue) = match &create_target {
-        CreateTarget::JiraKey(key) => {
-            let issue = jira::get_issue(key)?;
-            (Some(key.clone()), issue)
-        }
-        CreateTarget::ProjectKey { repo, branch } => {
-            // Check if existing task has a JIRA key
-            match get_task_info(client, repo, branch)? {
-                Some(key) => {
-                    let issue = jira::get_issue(&key)?;
-                    (Some(key), issue)
-                }
-                None => (None, None),
-            }
-        }
-        CreateTarget::GithubRef(_) => unreachable!(),
-    };
-
-    // Print header with JIRA info if available
-    if let Some(ref key) = jira_key {
-        if let Some(ref issue) = jira_issue {
-            println!("{} {}", key, issue.summary);
+    // Direct repo:branch (or :branch) creation: non-interactive flow via server
+    if let CreateTarget::ProjectKey { repo, branch } = create_target {
+        let effective_repo = if !repo.is_empty() {
+            Some(repo.as_str())
         } else {
-            println!("{}", key);
+            opts.home_project.as_deref()
+        };
+        if opts.dry_run {
+            let label = match effective_repo {
+                Some(r) => format!("{}:{}", r, branch),
+                None => format!(":{}", branch),
+            };
+            if !opts.quiet_stdout {
+                println!("  {} (dry run)", label);
+            } else {
+                eprintln!("{} (dry run)", label);
+            }
+            return Ok(None);
+        }
+        let created = ensure_task_resolved(client, effective_repo, &branch, None)?;
+        return Ok(Some(created));
+    }
+
+    // JIRA key/URL flow
+    let CreateTarget::JiraKey(jira_key) = create_target else {
+        unreachable!();
+    };
+    let jira_issue = jira::get_issue(&jira_key)?;
+
+    if !opts.quiet_stdout {
+        if let Some(ref issue) = jira_issue {
+            println!("{} {}", jira_key, issue.summary);
+        } else {
+            println!("{}", jira_key);
         }
     }
 
-    // Determine defaults
-    let (default_home, default_branch) = match (&existing_task, &create_target) {
-        (Some((repo, branch)), _) => (repo.clone(), branch.clone()),
-        (None, CreateTarget::ProjectKey { repo, branch }) => (repo.clone(), branch.clone()),
-        (None, CreateTarget::JiraKey(_)) => {
-            let home = home_project
+    let (default_home, default_branch) = match &existing_task {
+        Some((repo, branch)) => (repo.clone(), branch.clone()),
+        None => {
+            let home = opts
+                .home_project
                 .clone()
                 .or_else(|| std::env::var("WORMHOLE_DEFAULT_HOME_PROJECT").ok())
+                .or_else(|| config::default_project().map(str::to_string))
                 .unwrap_or_default();
             let branch = jira_issue
                 .as_ref()
@@ -420,52 +453,60 @@ pub(super) fn task_create(
                 .unwrap_or_default();
             (home, branch)
         }
-        (None, CreateTarget::GithubRef(_)) => unreachable!(),
     };
 
-    let available_projects = get_available_projects(client)?;
-    let mut rl = create_project_editor(available_projects)?;
+    let (home, branch) = if opts.interactive {
+        let available_projects = get_available_projects(client)?;
+        let mut rl = create_project_editor(available_projects)?;
 
-    // Prompt for home project
-    let home = if let Some(h) = home_project {
-        h
-    } else {
-        match rl.readline_with_initial("home: ", (&default_home, "")) {
+        let home = if let Some(ref h) = opts.home_project {
+            h.clone()
+        } else {
+            match rl.readline_with_initial("home: ", (&default_home, "")) {
+                Ok(line) => {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        if default_home.is_empty() {
+                            return Err("Home project is required".to_string());
+                        }
+                        default_home.clone()
+                    } else {
+                        trimmed.to_string()
+                    }
+                }
+                Err(_) => return Err("Aborted".to_string()),
+            }
+        };
+
+        let branches = config::resolve_project_name(&home)
+            .map(|(_, path)| crate::git::list_branches(&path))
+            .unwrap_or_default();
+        let mut branch_rl = create_branch_editor(branches)?;
+
+        let branch = match branch_rl.readline_with_initial("branch: ", (&default_branch, "")) {
             Ok(line) => {
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
-                    if default_home.is_empty() {
-                        return Err("Home project is required".to_string());
+                    if default_branch.is_empty() {
+                        return Err("Branch is required".to_string());
                     }
-                    default_home.clone()
+                    default_branch.clone()
                 } else {
                     trimmed.to_string()
                 }
             }
             Err(_) => return Err("Aborted".to_string()),
-        }
-    };
+        };
 
-    // Get branches from the selected repo for completion
-    let branches = config::resolve_project_name(&home)
-        .map(|(_, path)| crate::git::list_branches(&path))
-        .unwrap_or_default();
-    let mut branch_rl = create_branch_editor(branches)?;
-
-    // Prompt for branch
-    let branch = match branch_rl.readline_with_initial("branch: ", (&default_branch, "")) {
-        Ok(line) => {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                if default_branch.is_empty() {
-                    return Err("Branch is required".to_string());
-                }
-                default_branch.clone()
-            } else {
-                trimmed.to_string()
-            }
+        (home, branch)
+    } else {
+        if default_home.is_empty() {
+            return Err("Home project is required (pass --home-project)".to_string());
         }
-        Err(_) => return Err("Aborted".to_string()),
+        if default_branch.is_empty() {
+            return Err("Branch is required".to_string());
+        }
+        (default_home, default_branch)
     };
 
     let task_key = ProjectKey::task(&home, &branch);
@@ -474,18 +515,29 @@ pub(super) fn task_create(
         .is_some_and(|(r, b)| r == &home && b == &branch);
     let is_move = existing_task.is_some() && !same_location;
 
-    if same_location {
-        println!("Updating {}", task_key.hyperlink());
-    } else if is_move {
-        let (old_repo, old_branch) = existing_task.as_ref().unwrap();
-        let old_key = ProjectKey::task(old_repo, old_branch);
-        println!("Moving {} → {}", old_key.hyperlink(), task_key.hyperlink());
-    } else {
-        println!("Creating {}", task_key.hyperlink());
+    if opts.dry_run {
+        if !opts.quiet_stdout {
+            println!("  {} (dry run)", task_key.hyperlink());
+        } else {
+            eprintln!("{} (dry run)", task_key);
+        }
+        return Ok(None);
+    }
+
+    if !opts.quiet_stdout {
+        if same_location {
+            println!("Updating {}", task_key.hyperlink());
+        } else if is_move {
+            let (old_repo, old_branch) = existing_task.as_ref().unwrap();
+            let old_key = ProjectKey::task(old_repo, old_branch);
+            println!("Moving {} → {}", old_key.hyperlink(), task_key.hyperlink());
+        } else {
+            println!("Creating {}", task_key.hyperlink());
+        }
     }
 
     // Create/ensure new task exists
-    ensure_task(client, &home, &branch, jira_key.as_deref())?;
+    let created = ensure_task(client, &home, &branch, Some(&jira_key))?;
 
     // Delete old worktree if moving to a new location
     if is_move {
@@ -499,26 +551,23 @@ pub(super) fn task_create(
     // Refresh cache for the task just created/updated (not every other task)
     let _ = client.post(&format!("/project/refresh-cache/{}", task_key));
 
-    if same_location {
-        println!("Updated {}", task_key.hyperlink());
-    } else if is_move {
-        println!("Moved to {}", task_key.hyperlink());
-    } else if let Some(ref key) = jira_key {
-        println!("Created task {} for {}", task_key.hyperlink(), key);
-    } else {
-        println!("Created task {}", task_key.hyperlink());
+    if !opts.quiet_stdout {
+        if same_location {
+            println!("Updated {}", task_key.hyperlink());
+        } else if is_move {
+            println!("Moved to {}", task_key.hyperlink());
+        } else {
+            println!("Created task {} for {}", task_key.hyperlink(), jira_key);
+        }
     }
 
-    // Switch to the task
-    let query = build_switch_query(&land_in, &None, &None, &None);
-    client.get(&format!("/project/switch/{}{}", task_key, query))?;
-
-    Ok(())
+    Ok(Some(created))
 }
 
 fn parse_create_target(
     client: &Client,
     target: &str,
+    home_project: Option<&str>,
 ) -> Result<(CreateTarget, Option<(String, String)>), String> {
     // GitHub PR/issue URL or owner/repo#N
     if crate::github::parse_github_ref(target).is_some() {
@@ -544,43 +593,48 @@ fn parse_create_target(
         return Ok((CreateTarget::GithubRef(github_ref), None));
     }
 
-    // Project key (repo:branch)
+    // Project key (repo:branch or :branch)
     let key = ProjectKey::parse(target);
     if let Some((repo, branch)) = key.as_task() {
-        let store_key = key.to_string();
-        let existing = if client.kv_get(&store_key, "jira_key").is_ok() {
-            Some((repo.to_string(), branch.to_string()))
-        } else {
-            None
-        };
         return Ok((
             CreateTarget::ProjectKey {
                 repo: repo.to_string(),
                 branch: branch.to_string(),
             },
-            existing,
+            None,
         ));
     }
 
+    // Bare branch name when --home-project is explicitly provided
+    if let Some(hp) = home_project {
+        if !target.is_empty() && !target.contains(char::is_whitespace) {
+            return Ok((
+                CreateTarget::ProjectKey {
+                    repo: hp.to_string(),
+                    branch: target.to_string(),
+                },
+                None,
+            ));
+        }
+    }
+
     Err(format!(
-        "Could not parse target '{}'. Expected: repo:branch, PR number (#N), PR URL, owner/repo#N, issue URL, JIRA URL, or JIRA key",
+        "Could not parse target '{}'. Expected: repo:branch, :branch, PR number (#N), PR URL, owner/repo#N, issue URL, JIRA URL, or JIRA key",
         target
     ))
 }
 
-fn task_create_from_github_ref(
+fn create_from_github_ref(
     client: &Client,
     github_ref: &str,
-    home_project: Option<&str>,
-    land_in: Option<String>,
-    dry_run: bool,
-) -> Result<(), String> {
+    opts: &CreateOptions,
+) -> Result<Option<CreatedTask>, String> {
     let encoded: String = url::form_urlencoded::byte_serialize(github_ref.as_bytes()).collect();
     let mut url = format!("/project/create-from-github-ref?ref={}", encoded);
-    if let Some(hp) = home_project {
+    if let Some(ref hp) = opts.home_project {
         url.push_str(&format!("&home-project={}", hp));
     }
-    if dry_run {
+    if opts.dry_run {
         url.push_str("&dry-run=true");
     }
     eprint!("Resolving...");
@@ -588,7 +642,7 @@ fn task_create_from_github_ref(
     eprintln!(" done");
     let result: serde_json::Value =
         serde_json::from_str(&response).map_err(|e| format!("Failed to parse response: {}", e))?;
-    // Extract the task key from whichever outcome we got: "repo:branch (...)"
+
     let created_key = result
         .get("created")
         .and_then(|v| v.as_str())
@@ -597,26 +651,44 @@ fn task_create_from_github_ref(
         .get("skipped")
         .and_then(|v| v.as_str())
         .map(|s| s.split(" already exists").next().unwrap_or(s).to_string());
-    if let Some(ref key_str) = created_key {
-        let key = ProjectKey::parse(key_str);
-        println!("  {}", key.hyperlink());
-    }
-    if let Some(ref key_str) = skipped_key {
-        let key = ProjectKey::parse(key_str);
-        println!("  Skipped: {} already exists", key.hyperlink());
-    }
-    if let Some(error) = result.get("error").and_then(|v| v.as_str()) {
-        eprintln!("  Error: {}", error);
-    }
 
-    // Switch to the task (created, or already existing)
-    if !dry_run {
-        if let Some(key_str) = created_key.or(skipped_key) {
-            let query = build_switch_query(&land_in, &None, &None, &None);
-            client.get(&format!("/project/switch/{}{}", key_str, query))?;
+    if !opts.quiet_stdout {
+        if let Some(ref key_str) = created_key {
+            let key = ProjectKey::parse(key_str);
+            println!("  {}", key.hyperlink());
+        }
+        if let Some(ref key_str) = skipped_key {
+            let key = ProjectKey::parse(key_str);
+            println!("  Skipped: {} already exists", key.hyperlink());
+        }
+    } else if opts.dry_run {
+        if let Some(s) = result.get("created").and_then(|v| v.as_str()) {
+            eprintln!("{}", s);
+        } else if let Some(s) = result.get("skipped").and_then(|v| v.as_str()) {
+            eprintln!("{}", s);
         }
     }
-    Ok(())
+
+    if let Some(error) = result.get("error").and_then(|v| v.as_str()) {
+        return Err(error.to_string());
+    }
+
+    if opts.dry_run {
+        return Ok(None);
+    }
+
+    let project_key = result
+        .get("project_key")
+        .and_then(|v| v.as_str())
+        .map(String::from)
+        .or(created_key)
+        .or(skipped_key);
+    let path = result
+        .get("path")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+
+    Ok(project_key.map(|project_key| CreatedTask { project_key, path }))
 }
 
 /// Create or update a task with optional JIRA key
@@ -625,18 +697,38 @@ fn ensure_task(
     home: &str,
     branch: &str,
     jira_key: Option<&str>,
-) -> Result<(), String> {
-    // Create the worktree/task
-    let url = format!("/project/create/{}?home-project={}", branch, home);
-    client.get(&url)?;
+) -> Result<CreatedTask, String> {
+    ensure_task_resolved(client, Some(home), branch, jira_key)
+}
 
-    // Store JIRA key if provided
+fn ensure_task_resolved(
+    client: &Client,
+    home: Option<&str>,
+    branch: &str,
+    jira_key: Option<&str>,
+) -> Result<CreatedTask, String> {
+    let url = match home {
+        Some(h) => format!("/project/create/{}?home-project={}", branch, h),
+        None => format!("/project/create/:{}", branch),
+    };
+    let response = client.get(&url)?;
+    let parsed: serde_json::Value =
+        serde_json::from_str(&response).map_err(|e| format!("Failed to parse response: {}", e))?;
+    let project_key = parsed
+        .get("project_key")
+        .and_then(|v| v.as_str())
+        .ok_or("Missing 'project_key' in /project/create response")?
+        .to_string();
+    let path = parsed
+        .get("path")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+
     if let Some(jira) = jira_key {
-        let store_key = format!("{}:{}", home, branch);
-        let _ = client.kv_set(&store_key, "jira_key", jira);
+        let _ = client.kv_set(&project_key, "jira_key", jira);
     }
 
-    Ok(())
+    Ok(CreatedTask { project_key, path })
 }
 
 #[cfg(test)]

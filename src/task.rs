@@ -106,8 +106,7 @@ fn create_task_inner(repo: &str, branch: &str, detached: bool) -> Result<Project
 
     {
         let mut projects = projects::lock();
-        projects.add_project(task.clone());
-        projects.apply(projects::Mutation::Insert, &task.store_key());
+        projects.add_project_background(task.clone());
     }
 
     Ok(task)
@@ -121,16 +120,20 @@ pub fn open_task(repo: &str, branch: &str, land_in: Option<LandIn>) -> Result<()
 
     project.checked_working_tree()?;
 
-    {
-        let mut projects = projects::lock();
-        projects.add_project(project.clone());
-        projects.apply(projects::Mutation::Insert, &project.store_key());
-    }
-
     // Editor is the opt-in upper row of the grid; default to a pure tmux spawn.
     let land_in = land_in
         .or_else(|| crate::wormhole::parse_land_in(project.kv.get("land-in")))
         .or(Some(LandIn::TerminalOnly));
+
+    {
+        let mut projects = projects::lock();
+        if matches!(land_in, Some(LandIn::Background)) {
+            projects.add_project_background(project.clone());
+        } else {
+            projects.add_project(project.clone());
+            projects.apply(projects::Mutation::Insert, &project.store_key());
+        }
+    }
 
     let open_terminal = {
         let project = project.clone();
@@ -299,6 +302,10 @@ pub struct GithubTaskResult {
     pub skipped: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
 }
 
 pub fn create_github_ref_task(
@@ -353,18 +360,21 @@ pub fn create_github_ref_task(
                 branch
             )),
             error: None,
+            project_key: Some(existing.store_key().to_string()),
+            path: Some(existing.working_tree()),
         });
     }
 
-    let existing = git::task_worktree_path(config::worktree_dir(), &home, &branch)
-        .join(".git")
-        .exists();
+    let worktree_path = git::task_worktree_path(config::worktree_dir(), &home, &branch);
+    let existing = worktree_path.join(".git").exists();
 
     if kind == GithubRefKind::Issue && existing {
         return Ok(GithubTaskResult {
             created: None,
             skipped: Some(format!("{} already exists", task_key_str)),
             error: None,
+            project_key: Some(task_key_str),
+            path: Some(worktree_path),
         });
     }
 
@@ -374,6 +384,8 @@ pub fn create_github_ref_task(
             created: Some(format!("{} (dry run: {})", task_key_str, label)),
             skipped: None,
             error: None,
+            project_key: Some(task_key_str),
+            path: None,
         });
     }
 
@@ -410,6 +422,8 @@ pub fn create_github_ref_task(
         created: Some(format!("{} ({})", task_key_str, label)),
         skipped: None,
         error: None,
+        project_key: Some(task.store_key().to_string()),
+        path: Some(task.working_tree()),
     })
 }
 

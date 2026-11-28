@@ -426,19 +426,43 @@ pub fn refresh_project(name: &str) -> Response<Body> {
     }
 }
 
-pub fn create_task(branch: &str, home_project: Option<&str>) -> Response<Body> {
-    let branch = branch.trim();
-    let repo = match home_project {
-        Some(r) => r,
-        None => {
-            return Response::builder()
-                .status(StatusCode::BAD_REQUEST)
-                .body(Body::from("home-project query param required"))
+pub fn create_task(name_or_branch: &str, home_project: Option<&str>) -> Response<Body> {
+    let name_or_branch = name_or_branch.trim();
+    let (repo, branch) = match home_project {
+        Some(r) => (r.to_string(), name_or_branch.to_string()),
+        None => match resolve_project_key(name_or_branch) {
+            Ok(key) => match key.as_task() {
+                Some((r, b)) => (r.to_string(), b.to_string()),
+                None => {
+                    return Response::builder()
+                        .status(StatusCode::BAD_REQUEST)
+                        .body(Body::from(
+                            "Expected repo:branch (or :branch with default project), or pass home-project query param",
+                        ))
+                        .unwrap();
+                }
+            },
+            Err(e) => {
+                return Response::builder()
+                    .status(StatusCode::BAD_REQUEST)
+                    .body(Body::from(e))
+                    .unwrap();
+            }
+        },
+    };
+    match crate::task::create_task(&repo, &branch) {
+        Ok(task) => {
+            let json = serde_json::json!({
+                "project_key": task.store_key().to_string(),
+                "repo": task.repo_name.as_str(),
+                "branch": task.branch.as_ref().map(|b| b.as_str()),
+                "path": task.working_tree(),
+            });
+            Response::builder()
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::to_string_pretty(&json).unwrap()))
                 .unwrap()
         }
-    };
-    match crate::task::create_task(repo, branch) {
-        Ok(task) => Response::new(Body::from(format!("Created task: {}", task.store_key()))),
         Err(e) => Response::builder()
             .status(StatusCode::BAD_REQUEST)
             .body(Body::from(e))

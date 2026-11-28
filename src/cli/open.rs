@@ -22,7 +22,20 @@ pub(super) fn run(
     project: bool,
 ) -> Result<(), String> {
     if task::is_create_ref(target) && !no_create {
-        return task::task_create(client, target, home_project, land_in, dry_run);
+        if let Some(created) = task::create(
+            client,
+            target,
+            &task::CreateOptions {
+                home_project,
+                dry_run,
+                interactive: true,
+                quiet_stdout: false,
+            },
+        )? {
+            let query = build_switch_query(&land_in, &None, &None, &None);
+            client.get(&format!("/project/switch/{}{}", created.project_key, query))?;
+        }
+        return Ok(());
     }
     let parsed = match project {
         true => target::parse_project(target),

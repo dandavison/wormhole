@@ -52,7 +52,9 @@ impl ProjectPath {
         if !is_already_open && !skip_editor {
             editor::open_workspace(&project);
         }
-        projects.apply(mutation, &self.project.store_key());
+        if !matches!(land_in, Some(LandIn::Background)) {
+            projects.apply(mutation, &self.project.store_key());
+        }
         if util::debug() {
             projects.print();
         }

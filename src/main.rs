@@ -13,6 +13,7 @@ mod messages;
 mod project;
 mod project_path;
 mod projects;
+mod rename;
 mod ring;
 mod serve_web;
 mod status;

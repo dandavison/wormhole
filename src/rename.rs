@@ -324,6 +324,17 @@ mod tests {
     }
 
     #[test]
+    fn a_task_directory_whose_worktree_was_removed_reports_its_move() {
+        let f = fixture();
+        fs::create_dir_all(f.worktrees.join("old/removed")).unwrap();
+        let moves = rename(&f);
+        assert!(moves.contains(&mv(
+            &f.worktrees.join("old/removed/old"),
+            &f.worktrees.join("new/removed/new")
+        )));
+    }
+
+    #[test]
     fn task_instructions_carry_the_new_project_key() {
         let f = fixture();
         rename(&f);

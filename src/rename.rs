@@ -43,7 +43,7 @@ pub fn rename_repo(
         }
     }
 
-    let tasks = task_dirs(&old_base, &old_name)?;
+    let tasks = task_dirs(&old_base)?;
     let mut moves: Vec<Move> = tasks
         .iter()
         .map(|task| Move {
@@ -73,10 +73,10 @@ pub fn rename_repo(
     if old_base.exists() {
         rename(&old_base, &new_base)?;
         for task in &tasks {
-            rename(
-                &new_base.join(task).join(&old_name),
-                &new_base.join(task).join(new_name),
-            )?;
+            let worktree = new_base.join(task).join(&old_name);
+            if worktree.exists() {
+                rename(&worktree, &new_base.join(task).join(new_name))?;
+            }
         }
     }
 
@@ -97,16 +97,16 @@ pub fn rename_repo(
     Ok(moves)
 }
 
-/// Names of the directories under `base` that hold a task worktree directory
-/// named `repo`, sorted.
-fn task_dirs(base: &Path, repo: &str) -> Result<Vec<String>, String> {
+/// Names of the task directories under `base`, sorted. A task directory may no
+/// longer hold its worktree, but sessions recorded there still need its move.
+fn task_dirs(base: &Path) -> Result<Vec<String>, String> {
     if !base.exists() {
         return Ok(vec![]);
     }
     let entries = std::fs::read_dir(base).map_err(|e| format!("{}: {}", base.display(), e))?;
     let mut tasks: Vec<String> = entries
         .flatten()
-        .filter(|e| e.path().join(repo).is_dir())
+        .filter(|e| e.path().is_dir())
         .filter_map(|e| e.file_name().to_str().map(str::to_string))
         .collect();
     tasks.sort();

@@ -29,6 +29,7 @@ export const test = base.extend<TestFixtures>({
     }
     const context = await chromium.launchPersistentContext('', {
       headless: false,  // Required for extensions, but --headless=new overrides
+      executablePath: process.env.CHROMIUM_EXECUTABLE_PATH || undefined,
       args,
     });
     await use(context);

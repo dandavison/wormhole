@@ -61,4 +61,59 @@ test.describe('new PR UI', () => {
     await expect(buttons).toBeVisible({ timeout: 10000 });
     await expect(buttons.locator('.wormhole-btn-terminal')).toBeVisible();
   });
+
+  const UPDATED_HEADER = `
+<div class="prc-PageHeader-TitleArea-2n2J0" data-component="TitleArea" data-size-variant="medium">
+  <div class="titleWithAction__ouGvRe">
+    <h1 class="lh-condensed inlineTitle__2vo_uR prc-Heading-Heading-MtWFE" data-component="Heading">
+      <span class="f1 text-normal markdownTitle__jQX53G prc-Text-Text-9mHv3" data-component="Text">Fix rg json utf8 panic</span>
+      <span class="sr-only"> - #2374</span>
+    </h1>
+    <span class="titleSuffix__ZhvAF5">
+      <span aria-hidden="true" class="pl-2 fgColor-muted f1-light lh-condensed">#2374</span>
+    </span>
+  </div>
+</div>`;
+
+  const TIMELINE_COMMIT = `
+<div id="timeline">
+  <code>
+    <a class="Link--secondary markdown-title" href="/dandavison/delta/pull/2374/commits/cf3b9c19">Add failing test</a>
+  </code>
+</div>`;
+
+  test('buttons inject in PR header when h1 uses data-component="Heading"', async ({ context }) => {
+    const page = await context.newPage();
+    const html = `<!doctype html><html><head><title>PR</title></head><body>${UPDATED_HEADER}</body></html>`;
+    await page.route('https://github.com/dandavison/delta/pull/2374', (r) =>
+      r.fulfill({ contentType: 'text/html', body: html })
+    );
+    await page.route('http://localhost:7117/**', (r) =>
+      r.fulfill({ contentType: 'application/json', body: '{}' })
+    );
+
+    await page.goto('https://github.com/dandavison/delta/pull/2374');
+
+    const headerButtons = page.locator('[data-component="TitleArea"] h1 .wormhole-buttons');
+    await expect(headerButtons).toBeVisible({ timeout: 10000 });
+    await expect(headerButtons.locator('.wormhole-btn-terminal')).toBeVisible();
+  });
+
+  test('buttons inject in PR header rather than a timeline .markdown-title link', async ({ context }) => {
+    const page = await context.newPage();
+    const html = `<!doctype html><html><head><title>PR</title></head><body>${UPDATED_HEADER}${TIMELINE_COMMIT}</body></html>`;
+    await page.route('https://github.com/dandavison/delta/pull/2374', (r) =>
+      r.fulfill({ contentType: 'text/html', body: html })
+    );
+    await page.route('http://localhost:7117/**', (r) =>
+      r.fulfill({ contentType: 'application/json', body: '{}' })
+    );
+
+    await page.goto('https://github.com/dandavison/delta/pull/2374');
+
+    const headerButtons = page.locator('[data-component="TitleArea"] h1 .wormhole-buttons');
+    await expect(headerButtons).toBeVisible({ timeout: 10000 });
+    await expect(headerButtons.locator('.wormhole-btn-terminal')).toBeVisible();
+    await expect(page.locator('#timeline .wormhole-buttons')).toHaveCount(0);
+  });
 });

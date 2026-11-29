@@ -811,9 +811,11 @@ function injectStyles() {
 function getTargetSelectors() {
     if (isGitHubPage()) {
         return [
-            '.markdown-title',
+            '[data-component="TitleArea"] h1',
             'h1[data-component="PH_Title"]',
+            'h1.gh-header-title',
             '[class*="pr-sticky-title"]',
+            '.markdown-title',
         ];
     } else if (isJiraPage()) {
         return [

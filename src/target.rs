@@ -17,23 +17,71 @@ pub enum Target {
 
 pub fn parse(text: &str, dirs: &[PathBuf]) -> Option<Target> {
     let text = text.trim();
+    if text.starts_with("file://") {
+        return parse_file_url(text);
+    }
     for (path, line) in path_candidates(text) {
         for resolved in dirs.iter().map(|dir| resolve(dir, path)) {
-            if resolved.is_file() {
-                let path = resolved.canonicalize().unwrap_or(resolved);
-                return Some(match is_conversation_file(&path) {
-                    true => Target::Conversation(path),
-                    false => Target::File { path, line },
-                });
-            }
-            if line.is_none() && resolved.is_dir() {
-                return Some(Target::Directory(
-                    resolved.canonicalize().unwrap_or(resolved),
-                ));
+            if let Some(target) = existing_path_target(resolved, line) {
+                return Some(target);
             }
         }
     }
     parse_project(text)
+}
+
+fn existing_path_target(resolved: PathBuf, line: Option<usize>) -> Option<Target> {
+    if resolved.is_file() {
+        let path = resolved.canonicalize().unwrap_or(resolved);
+        return Some(match is_conversation_file(&path) {
+            true => Target::Conversation(path),
+            false => Target::File { path, line },
+        });
+    }
+    if line.is_none() && resolved.is_dir() {
+        return Some(Target::Directory(
+            resolved.canonicalize().unwrap_or(resolved),
+        ));
+    }
+    None
+}
+
+fn parse_file_url(text: &str) -> Option<Target> {
+    let url = url::Url::parse(text).ok()?;
+    if url.scheme() != "file" {
+        return None;
+    }
+    let path = url.to_file_path().ok()?;
+    let fragment_line = url.fragment().and_then(parse_line_fragment);
+    let candidates: Vec<(PathBuf, Option<usize>)> = match fragment_line {
+        Some(line) => vec![(path, Some(line))],
+        None => match path.to_str() {
+            Some(s) => path_candidates(s)
+                .into_iter()
+                .map(|(p, line)| (PathBuf::from(p), line))
+                .collect(),
+            None => vec![(path, None)],
+        },
+    };
+    for (candidate, line) in candidates {
+        if let Some(target) = existing_path_target(candidate, line) {
+            return Some(target);
+        }
+    }
+    None
+}
+
+/// Parse a URL fragment such as `L42`, `L42-L50`, `L42-50`, or `42`.
+fn parse_line_fragment(fragment: &str) -> Option<usize> {
+    let start = match fragment.split_once('-') {
+        Some((start, end)) => {
+            let end = end.strip_prefix('L').unwrap_or(end);
+            end.parse::<usize>().ok()?;
+            start
+        }
+        None => fragment,
+    };
+    start.strip_prefix('L').unwrap_or(start).parse().ok()
 }
 
 /// Like `parse`, but for text known to be a project or task identifier, so that
@@ -99,6 +147,7 @@ fn is_project_identifier(text: &str) -> bool {
         return is_bare_name(text);
     };
     !branch.is_empty()
+        && !branch.starts_with("//")
         && !branch.contains(char::is_whitespace)
         && (repo.is_empty() || is_bare_name(repo))
 }

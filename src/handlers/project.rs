@@ -604,14 +604,23 @@ fn resolve_project(
         Ok(Some(project.as_project_path()))
     } else if name_or_path.starts_with('/') {
         let path = std::path::PathBuf::from(name_or_path);
-        if let Some(project) = projects.by_path(&path) {
+        let root = match crate::git::toplevel(&path) {
+            Some(root) => root,
+            None => {
+                if let Some(project) = projects.by_path(&path) {
+                    return Ok(Some(project.as_project_path()));
+                }
+                return Err(format!("'{}' is not a git repository", path.display()));
+            }
+        };
+        if let Some(project) = projects.by_working_tree(&root) {
             return Ok(Some(project.as_project_path()));
         }
-        let name = config::canonical_project_name(&path);
+        let name = config::canonical_project_name_avoiding(&root, |n| {
+            projects.by_key(&ProjectKey::project(n)).is_some()
+        });
         let key = ProjectKey::project(name.as_str());
-        if projects.by_key(&key).is_none() {
-            projects.add(&path, name)?;
-        }
+        projects.add(&root, name)?;
         Ok(projects.by_key(&key).map(|p| p.as_project_path()))
     } else if let Some((name, path)) = config::resolve_project_name(name_or_path) {
         let key = ProjectKey::project(name.as_str());

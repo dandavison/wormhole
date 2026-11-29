@@ -204,6 +204,19 @@ impl<'a> Projects<'a> {
         }
     }
 
+    pub fn by_working_tree(&self, target: &Path) -> Option<Project> {
+        let target = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+        self.0
+            .all
+            .values()
+            .find(|p| {
+                let wt = p.working_tree();
+                let wt = std::fs::canonicalize(&wt).unwrap_or(wt);
+                wt == target
+            })
+            .cloned()
+    }
+
     pub fn by_path(&self, query_path: &Path) -> Option<Project> {
         let query_path =
             std::fs::canonicalize(query_path).unwrap_or_else(|_| query_path.to_path_buf());

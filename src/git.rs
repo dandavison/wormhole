@@ -34,6 +34,21 @@ pub fn is_git_repo(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Return the canonical root directory of the git working tree containing `path`,
+/// or `None` if `path` is not inside a git working tree.
+pub fn toplevel(path: &Path) -> Option<PathBuf> {
+    let output = Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(path)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let root = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    Some(std::fs::canonicalize(&root).unwrap_or(root))
+}
+
 /// Returns true if the path is a git worktree (not a main repo or submodule).
 /// Worktrees have .git as a file pointing to a .git/worktrees/ directory.
 /// Submodules also have .git as a file, but point to .git/modules/.

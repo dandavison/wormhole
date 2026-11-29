@@ -561,32 +561,45 @@ fn available_projects_from_paths(
 /// Look up the canonical name for a project path, respecting search-path precedence.
 /// Falls back to the directory name if the path isn't in any search path.
 pub fn canonical_project_name(path: &Path) -> CanonicalName {
-    canonical_project_name_from(path, &available_projects())
+    canonical_project_name_avoiding(path, |_| false)
+}
+
+/// Like [`canonical_project_name`], but also avoids names for which `is_taken`
+/// returns true (e.g. projects already registered at a different path).
+pub fn canonical_project_name_avoiding(
+    path: &Path,
+    is_taken: impl Fn(&str) -> bool,
+) -> CanonicalName {
+    canonical_project_name_from(path, &available_projects(), is_taken)
 }
 
 fn canonical_project_name_from(
     path: &Path,
     available: &std::collections::BTreeMap<CanonicalName, PathBuf>,
+    is_taken: impl Fn(&str) -> bool,
 ) -> CanonicalName {
+    let canonical_path = canonicalize(path);
+    for (name, available_path) in available {
+        if (available_path == path || canonicalize(available_path) == canonical_path)
+            && !is_taken(name.as_str())
+        {
+            return name.clone();
+        }
+    }
     let dir_name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("")
         .to_string();
-    for (name, available_path) in available {
-        if available_path == path {
-            return name.clone();
-        }
-    }
-    // A name already used by a registered project gets ancestor directory names
-    // as a prefix until it is unique, as for a clash between search paths.
+    // A name already used by a configured or registered project gets ancestor
+    // directory names as a prefix until it is unique.
     let mut name = dir_name;
     let ancestor_names = path
         .ancestors()
         .skip(1)
         .filter_map(|p| p.file_name().and_then(|n| n.to_str()));
     for ancestor_name in ancestor_names {
-        if !available.contains_key(name.as_str()) {
+        if !available.contains_key(name.as_str()) && !is_taken(&name) {
             break;
         }
         name = format!("{ancestor_name}-{name}");
@@ -623,7 +636,7 @@ mod tests {
             CanonicalName::new("delta".to_string()),
             PathBuf::from("/src/delta"),
         )]);
-        let name = canonical_project_name_from(Path::new("/tmp/w/delta"), &available);
+        let name = canonical_project_name_from(Path::new("/tmp/w/delta"), &available, |_| false);
         assert_ne!(name.as_str(), "delta");
         assert!(!available.contains_key(name.as_str()));
     }

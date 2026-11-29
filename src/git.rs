@@ -283,15 +283,19 @@ fn prepare_worktree_dir(worktree_path: &Path) -> Result<(), String> {
 /// default remote (`origin`, or the repo's only remote), even if the remote
 /// branch does not exist locally yet (e.g. a wormhole-created branch not yet
 /// pushed), so `git push`/`git pull` work once it is.
+/// A branch that does not exist yet is left alone: in the PR flow, `gh pr
+/// checkout` creates it and sets its upstream (the fork, for a fork PR) only if
+/// it has no tracking config.
 /// Returns the upstream (e.g. `origin/main`) if one was set or would be set,
-/// or `None` if tracking was already set or the repo has no suitable remote.
+/// or `None` if tracking was already set, the branch does not exist, or the
+/// repo has no suitable remote.
 /// When `apply` is true, actually sets the upstream; when false, only checks.
 pub fn ensure_upstream_tracking(
     worktree_path: &Path,
     branch_name: &str,
     apply: bool,
 ) -> Option<String> {
-    if has_upstream(worktree_path, branch_name) {
+    if !branch_exists(worktree_path, branch_name) || has_upstream(worktree_path, branch_name) {
         return None;
     }
     let remote = default_remote(worktree_path)?;

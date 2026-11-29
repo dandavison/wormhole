@@ -704,3 +704,157 @@ fn poll_current_response(current: Option<String>, changed: bool, wait: u64) -> R
         .body(Body::from(json.to_string()))
         .unwrap()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use tempfile::TempDir;
+
+    fn git_init(path: &Path) {
+        std::fs::create_dir_all(path).unwrap();
+        let output = Command::new("git")
+            .args(["init"])
+            .current_dir(path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git init failed in {:?}", path);
+    }
+
+    fn canonical(path: &Path) -> PathBuf {
+        std::fs::canonicalize(path).unwrap()
+    }
+
+    /// Run `f` against the project store and remove any projects added during `f`
+    /// before returning, keeping tests isolated and keeping assertions outside the lock.
+    fn with_clean_projects<T>(f: impl FnOnce(&mut projects::Projects) -> T) -> T {
+        let mut projects = projects::lock();
+        let before: HashSet<ProjectKey> = projects.keys().into_iter().collect();
+        let result = f(&mut projects);
+        let added: Vec<ProjectKey> = projects
+            .keys()
+            .into_iter()
+            .filter(|k| !before.contains(k))
+            .collect();
+        for key in added {
+            projects.remove(&key);
+        }
+        result
+    }
+
+    #[test]
+    fn nested_git_repo_opens_as_its_own_project_when_parent_is_registered() {
+        let temp = TempDir::new().unwrap();
+        let parent = temp.path().join("wh-test-parent");
+        let nested = parent.join("wh-test-nested");
+        git_init(&parent);
+        git_init(&nested);
+
+        let resolved = with_clean_projects(|projects| {
+            resolve_project(projects, parent.to_str().unwrap()).unwrap();
+            resolve_project(projects, nested.to_str().unwrap())
+        })
+        .unwrap()
+        .expect("nested repo should resolve");
+
+        assert_eq!(resolved.project.repo_path, canonical(&nested));
+        assert_eq!(resolved.project.repo_name.as_str(), "wh-test-nested");
+    }
+
+    #[test]
+    fn subdir_of_nested_git_repo_opens_nested_repo_root() {
+        let temp = TempDir::new().unwrap();
+        let parent = temp.path().join("wh-test-parent");
+        let nested = parent.join("wh-test-nested");
+        let subdir = nested.join("src").join("sub");
+        git_init(&parent);
+        git_init(&nested);
+        std::fs::create_dir_all(&subdir).unwrap();
+
+        let resolved = with_clean_projects(|projects| {
+            resolve_project(projects, parent.to_str().unwrap()).unwrap();
+            resolve_project(projects, subdir.to_str().unwrap())
+        })
+        .unwrap()
+        .expect("subdir of nested repo should resolve");
+
+        assert_eq!(resolved.project.repo_path, canonical(&nested));
+        assert_eq!(resolved.project.repo_name.as_str(), "wh-test-nested");
+    }
+
+    #[test]
+    fn subdir_of_unregistered_git_repo_opens_repo_root() {
+        let temp = TempDir::new().unwrap();
+        let repo = temp.path().join("wh-test-repo");
+        let subdir = repo.join("src").join("deep");
+        git_init(&repo);
+        std::fs::create_dir_all(&subdir).unwrap();
+
+        let resolved = with_clean_projects(|projects| {
+            resolve_project(projects, subdir.to_str().unwrap())
+        })
+        .unwrap()
+        .expect("subdir of git repo should resolve");
+
+        assert_eq!(resolved.project.repo_path, canonical(&repo));
+        assert_eq!(resolved.project.repo_name.as_str(), "wh-test-repo");
+    }
+
+    #[test]
+    fn same_basename_as_registered_dynamic_project_disambiguates_instead_of_reusing() {
+        let temp = TempDir::new().unwrap();
+        let first = temp.path().join("group-a").join("wh-test-clash");
+        let second = temp.path().join("group-b").join("wh-test-clash");
+        git_init(&first);
+        git_init(&second);
+
+        let (first_resolved, second_resolved) = with_clean_projects(|projects| {
+            let first_resolved = resolve_project(projects, first.to_str().unwrap())
+                .unwrap()
+                .unwrap();
+            let second_resolved = resolve_project(projects, second.to_str().unwrap())
+                .unwrap()
+                .unwrap();
+            (first_resolved, second_resolved)
+        });
+
+        assert_eq!(first_resolved.project.repo_path, canonical(&first));
+        assert_eq!(second_resolved.project.repo_path, canonical(&second));
+        assert_ne!(
+            first_resolved.project.repo_name,
+            second_resolved.project.repo_name
+        );
+    }
+
+    #[test]
+    fn plain_subdir_of_registered_repo_resolves_to_that_repo() {
+        let temp = TempDir::new().unwrap();
+        let repo = temp.path().join("wh-test-plain-parent");
+        let subdir = repo.join("src");
+        git_init(&repo);
+        std::fs::create_dir_all(&subdir).unwrap();
+
+        let resolved = with_clean_projects(|projects| {
+            resolve_project(projects, repo.to_str().unwrap()).unwrap();
+            resolve_project(projects, subdir.to_str().unwrap())
+        })
+        .unwrap()
+        .expect("subdir of registered repo should resolve");
+
+        assert_eq!(resolved.project.repo_path, canonical(&repo));
+    }
+
+    #[test]
+    fn non_git_directory_returns_error() {
+        let temp = TempDir::new().unwrap();
+        let dir = temp.path().join("wh-test-not-a-repo");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let result = with_clean_projects(|projects| {
+            resolve_project(projects, dir.to_str().unwrap())
+        });
+
+        assert!(result.is_err());
+    }
+}

@@ -323,5 +323,82 @@ mod tests {
     fn path_is_not_a_project_identifier() {
         assert_eq!(parse_project("app.py"), None);
         assert_eq!(parse_project("/tmp"), None);
+        assert_eq!(parse_project("file:///tmp"), None);
+    }
+
+    #[test]
+    fn file_url_without_line() {
+        let fixture = Fixture::new();
+        let url = url::Url::from_file_path(fixture.dir.path().join("app.py")).unwrap();
+        assert_eq!(fixture.parse(url.as_str()), fixture.file("app.py", None));
+    }
+
+    #[test]
+    fn file_url_with_line_fragment() {
+        let fixture = Fixture::new();
+        let url = url::Url::from_file_path(fixture.dir.path().join("app.py")).unwrap();
+        assert_eq!(
+            fixture.parse(&format!("{}#L42", url)),
+            fixture.file("app.py", Some(42))
+        );
+    }
+
+    #[test]
+    fn file_url_with_line_range_fragment() {
+        let fixture = Fixture::new();
+        let url = url::Url::from_file_path(fixture.dir.path().join("app.py")).unwrap();
+        assert_eq!(
+            fixture.parse(&format!("{}#L42-L50", url)),
+            fixture.file("app.py", Some(42))
+        );
+    }
+
+    #[test]
+    fn file_url_with_colon_line() {
+        let fixture = Fixture::new();
+        let url = url::Url::from_file_path(fixture.dir.path().join("app.py")).unwrap();
+        assert_eq!(
+            fixture.parse(&format!("{}:42", url)),
+            fixture.file("app.py", Some(42))
+        );
+    }
+
+    #[test]
+    fn file_url_with_localhost() {
+        let fixture = Fixture::new();
+        let path = fixture.dir.path().join("app.py");
+        assert_eq!(
+            fixture.parse(&format!("file://localhost{}#L12", path.display())),
+            fixture.file("app.py", Some(12))
+        );
+    }
+
+    #[test]
+    fn file_url_with_percent_encoded_space() {
+        let fixture = Fixture::new();
+        std::fs::write(fixture.dir.path().join("my file.py"), "").unwrap();
+        let url = url::Url::from_file_path(fixture.dir.path().join("my file.py")).unwrap();
+        assert_eq!(
+            fixture.parse(&format!("{}#L7", url)),
+            fixture.file("my file.py", Some(7))
+        );
+    }
+
+    #[test]
+    fn file_url_directory() {
+        let fixture = Fixture::new();
+        let url = url::Url::from_file_path(fixture.dir.path().join("src")).unwrap();
+        assert_eq!(
+            fixture.parse(url.as_str()),
+            Some(Target::Directory(
+                fixture.dir.path().join("src").canonicalize().unwrap()
+            ))
+        );
+    }
+
+    #[test]
+    fn nonexistent_file_url_is_not_a_target() {
+        let fixture = Fixture::new();
+        assert_eq!(fixture.parse("file:///nonexistent/path/app.py#L1"), None);
     }
 }

@@ -690,4 +690,35 @@ mod tests {
             actions
         );
     }
+
+    /// The PR flow sets up a detached worktree and then runs `gh pr checkout`, which sets a fork
+    /// PR's branch to track the fork only if the branch has no tracking config yet.
+    #[test]
+    fn setup_of_a_detached_pr_worktree_leaves_tracking_to_gh_pr_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str], cwd: &Path| {
+            let output = std::process::Command::new("git")
+                .args(args)
+                .current_dir(cwd)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git {:?}: {:?}", args, output);
+            String::from_utf8_lossy(&output.stdout).trim().to_string()
+        };
+        git(&["init"], &repo);
+        git(&["commit", "--allow-empty", "-m", "init"], &repo);
+        git(
+            &["remote", "add", "origin", "https://example.com/repo.git"],
+            &repo,
+        );
+        let worktree = dir.path().join("worktrees/pr-branch/repo");
+        git::create_worktree_detached(&repo, &worktree, "pr-branch").unwrap();
+
+        setup_task_worktree(&worktree, &repo, "repo", "pr-branch").unwrap();
+
+        let config = git(&["config", "--list", "--local"], &worktree);
+        assert!(!config.contains("branch.pr-branch."), "{}", config);
+    }
 }

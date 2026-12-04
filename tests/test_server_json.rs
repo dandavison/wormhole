@@ -376,3 +376,53 @@ fn test_project_create_without_switching_tmux_or_ring_current() {
     assert!(!test.tmux_window_exists(&test.task_store_key(&branch2, &proj)));
     assert_eq!(test.get_tmux_window_name(), proj);
 }
+
+#[test]
+fn test_server_responds_while_task_worktree_is_being_removed() {
+    // Make `git worktree remove` slow, as it is for a large worktree.
+    let shim_dir = "/tmp/wh-test-slow-git-18931";
+    let _ = std::fs::remove_dir_all(shim_dir);
+    std::fs::create_dir_all(shim_dir).unwrap();
+    let real_git = std::process::Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap();
+    let real_git = String::from_utf8_lossy(&real_git.stdout).trim().to_string();
+    let shim = format!("{}/git", shim_dir);
+    std::fs::write(
+        &shim,
+        format!(
+            "#!/bin/sh\n[ \"$1 $2\" = \"worktree remove\" ] && sleep 3\nexec {} \"$@\"\n",
+            real_git
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", shim_dir, std::env::var("PATH").unwrap());
+
+    let test = harness::WormholeTest::new_with_env(18931, &[("PATH", &path)]);
+
+    let proj = format!("{}slow-remove", harness::TEST_PREFIX);
+    let dir = format!("/tmp/{}", proj);
+    let branch = format!("{}slow-remove-task", harness::TEST_PREFIX);
+    init_git_repo(&dir);
+    test.create_project(&dir, &proj);
+    test.create_task(&branch, &proj);
+
+    test.http_post(&format!(
+        "/project/close/{}?remove=true",
+        test.task_store_key(&branch, &proj)
+    ))
+    .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    let start = std::time::Instant::now();
+    test.http_get("/project/list").unwrap();
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(1),
+        "/project/list took {:?} while a worktree was being removed",
+        elapsed
+    );
+}

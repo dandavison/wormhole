@@ -25,9 +25,10 @@ pub fn project_directories() -> Vec<String> {
 fn window_directories(list_panes_output: &str) -> Vec<String> {
     let mut directories = HashMap::<String, String>::new();
     list_panes_output.split_terminator("\n").for_each(|line| {
-        let mut fields = line.split(" ");
-        let window_name = fields.next().unwrap().to_string();
-        let directory = fields.next().unwrap().to_string();
+        // A pane with an empty directory has no separator if its line was the
+        // last one, since tmux output is trimmed.
+        let (window_name, directory) = line.split_once(' ').unwrap_or((line, ""));
+        let (window_name, directory) = (window_name.to_string(), directory.to_string());
         if let Some(existing_directory) = directories.get(&window_name) {
             let common_prefix: String = existing_directory
                 .chars()

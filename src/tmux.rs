@@ -352,4 +352,11 @@ mod tests {
     fn pane_with_empty_directory_is_not_a_project_directory() {
         assert_eq!(window_directories("a /x/a\nb \n"), vec!["/x/a".to_string()]);
     }
+
+    #[test]
+    fn last_pane_with_empty_directory_after_trimming_is_not_a_project_directory() {
+        // tmux output is trimmed, so a last pane with an empty directory loses
+        // the separator.
+        assert_eq!(window_directories("a /x/a\nb"), vec!["/x/a".to_string()]);
+    }
 }

@@ -145,27 +145,30 @@ pub fn debug_projects() -> Response<Body> {
         .unwrap()
 }
 
+/// The projects lock is not held while closing windows or removing the
+/// worktree, since those can be slow and every other request needs the lock.
 fn close_project(name: &str, remove: bool) {
-    let mut projects = projects::lock();
-    if let Some(p) = resolve(&projects, name) {
+    let project = resolve(&projects::lock(), name);
+    if let Some(p) = project {
         config::TERMINAL.close(&p);
         config::editor().close(&p);
-        if remove {
-            if p.is_task() {
-                crate::serve_web::manager().stop(&p.store_key().to_string());
-                if let Some(worktree_path) = p.worktree_path() {
-                    if let Err(e) = crate::git::remove_worktree(&p.repo_path, &worktree_path) {
-                        eprintln!("Failed to remove worktree: {}", e);
-                    }
+        if remove && p.is_task() {
+            crate::serve_web::manager().stop(&p.store_key().to_string());
+            if let Some(worktree_path) = p.worktree_path() {
+                if let Err(e) = crate::git::remove_worktree(&p.repo_path, &worktree_path) {
+                    eprintln!("Failed to remove worktree: {}", e);
                 }
-                crate::kv::delete_kv_file(&p);
             }
+            crate::kv::delete_kv_file(&p);
+        }
+        let mut projects = projects::lock();
+        if remove {
             projects.remove(&p.store_key());
         } else if p.is_task() {
             projects.remove_from_ring(&p.store_key());
         }
     }
-    projects.print();
+    projects::lock().print();
 }
 
 fn close_projects(keys: &[String], remove: bool) {

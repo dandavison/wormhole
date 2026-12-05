@@ -409,13 +409,11 @@ pub(super) fn create(
 
     // Direct repo:branch (or :branch) creation: non-interactive flow via server
     if let CreateTarget::ProjectKey { repo, branch } = create_target {
-        let effective_repo = if !repo.is_empty() {
-            Some(repo.as_str())
-        } else {
-            opts.home_project.as_deref()
-        };
+        let cwd = std::env::current_dir().ok();
+        let effective_repo =
+            resolve_effective_repo(&repo, opts.home_project.as_deref(), cwd.as_deref());
         if opts.dry_run {
-            let label = match effective_repo {
+            let label = match effective_repo.as_deref() {
                 Some(r) => format!("{}:{}", r, branch),
                 None => format!(":{}", branch),
             };
@@ -426,8 +424,13 @@ pub(super) fn create(
             }
             return Ok(None);
         }
-        let created =
-            ensure_task_resolved(client, effective_repo, &branch, None, opts.base.as_deref())?;
+        let created = ensure_task_resolved(
+            client,
+            effective_repo.as_deref(),
+            &branch,
+            None,
+            opts.base.as_deref(),
+        )?;
         return Ok(Some(created));
     }
 
@@ -755,9 +758,83 @@ fn ensure_task_resolved(
     Ok(CreatedTask { project_key, path })
 }
 
+fn resolve_effective_repo(
+    repo: &str,
+    home_project: Option<&str>,
+    _cwd: Option<&std::path::Path>,
+) -> Option<String> {
+    if !repo.is_empty() {
+        Some(repo.to_string())
+    } else {
+        home_project.map(str::to_string)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_create_ref;
+    use super::{is_create_ref, resolve_effective_repo};
+    use std::path::Path;
+    use std::process::Command;
+
+    #[test]
+    fn bare_branch_resolves_repo_from_cwd() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("wh-test-cwd-repo");
+        let subdir = repo.join("nested").join("dir");
+        std::fs::create_dir_all(&subdir).unwrap();
+
+        let git = |dir: &Path, args: &[&str]| {
+            let out = Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+
+        git(&repo, &["init"]);
+        git(&repo, &["commit", "--allow-empty", "-m", "init"]);
+
+        let wt = temp.path().join("wt-dir");
+        git(
+            &repo,
+            &["worktree", "add", "-b", "other", wt.to_str().unwrap()],
+        );
+
+        // From main checkout root, subdirectory, and worktree: resolves to main repo name
+        assert_eq!(
+            resolve_effective_repo("", None, Some(&repo)).as_deref(),
+            Some("wh-test-cwd-repo")
+        );
+        assert_eq!(
+            resolve_effective_repo("", None, Some(&subdir)).as_deref(),
+            Some("wh-test-cwd-repo")
+        );
+        assert_eq!(
+            resolve_effective_repo("", None, Some(&wt)).as_deref(),
+            Some("wh-test-cwd-repo")
+        );
+
+        // Explicit repo or --home-project still wins over cwd
+        assert_eq!(
+            resolve_effective_repo("explicit", None, Some(&repo)).as_deref(),
+            Some("explicit")
+        );
+        assert_eq!(
+            resolve_effective_repo("", Some("hp"), Some(&repo)).as_deref(),
+            Some("hp")
+        );
+
+        // Non-git directory returns None
+        let non_git = temp.path().join("not-a-repo");
+        std::fs::create_dir_all(&non_git).unwrap();
+        assert_eq!(resolve_effective_repo("", None, Some(&non_git)), None);
+    }
 
     #[test]
     fn create_refs_route_to_create() {

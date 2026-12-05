@@ -614,52 +614,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn setup_task_worktree_preserves_existing_claude_md() {
+    fn setup_task_worktree_creates_no_files_in_the_worktree() {
         let dir = tempfile::tempdir().unwrap();
         let worktree = dir.path();
 
-        // First call seeds .task/CLAUDE.md
         setup_task_worktree(worktree, worktree, "repo", "branch").unwrap();
-        let seeded = fs::read_to_string(worktree.join(".task/CLAUDE.md")).unwrap();
-        assert!(seeded.contains("repo:branch"));
-
-        // Write custom content
-        fs::write(worktree.join(".task/CLAUDE.md"), "# Custom\n").unwrap();
-
-        // Second call should not overwrite
-        setup_task_worktree(worktree, worktree, "repo", "branch").unwrap();
-        let preserved = fs::read_to_string(worktree.join(".task/CLAUDE.md")).unwrap();
-        assert_eq!(preserved, "# Custom\n");
+        let entries: Vec<_> = fs::read_dir(worktree)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(entries.is_empty(), "{:?}", entries);
     }
 
-    #[test]
-    fn conform_reports_actions_on_fresh_worktree() {
-        let dir = tempfile::tempdir().unwrap();
-        let worktree = dir.path();
-
-        let actions = conform_task_worktree(worktree, worktree, "repo", "branch", false).unwrap();
-        assert!(actions.iter().any(|a| a.contains(".task/")));
-        assert!(actions.iter().any(|a| a.contains("CLAUDE.md")));
-    }
-
-    #[test]
-    fn conform_dry_run_makes_no_changes() {
-        let dir = tempfile::tempdir().unwrap();
-        let worktree = dir.path();
-
-        let actions = conform_task_worktree(worktree, worktree, "repo", "branch", true).unwrap();
-        assert!(!actions.is_empty());
-        assert!(!worktree.join(".task").exists());
-        assert!(!worktree.join("CLAUDE.md").exists());
-    }
-
-    #[test]
-    fn conform_repairs_gitdir_link_after_repo_moved() {
+    /// A worktree whose main repo has been moved away, leaving the worktree's
+    /// `.git` back-pointer dangling. Returns (moved repo, worktree).
+    fn worktree_of_moved_repo(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
         use std::process::Command;
 
-        let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().join("repo");
-        let worktree = dir.path().join("wt");
+        let repo = dir.join("repo");
+        let worktree = dir.join("wt");
         fs::create_dir_all(&repo).unwrap();
 
         let git = |args: &[&str], cwd: &Path| {
@@ -685,10 +658,26 @@ mod tests {
             &repo,
         );
 
-        // Move the main repo, leaving the worktree's .git back-pointer dangling.
-        let moved = dir.path().join("moved");
+        let moved = dir.join("moved");
         fs::rename(&repo, &moved).unwrap();
         assert!(git::worktree_gitdir_broken(&worktree));
+        (moved, worktree)
+    }
+
+    #[test]
+    fn conform_dry_run_makes_no_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (moved, worktree) = worktree_of_moved_repo(dir.path());
+
+        let actions = conform_task_worktree(&worktree, &moved, "repo", "branch", true).unwrap();
+        assert!(actions.iter().any(|a| a.contains("repair gitdir link")));
+        assert!(git::worktree_gitdir_broken(&worktree));
+    }
+
+    #[test]
+    fn conform_repairs_gitdir_link_after_repo_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let (moved, worktree) = worktree_of_moved_repo(dir.path());
 
         let actions = conform_task_worktree(&worktree, &moved, "repo", "branch", false).unwrap();
         assert!(actions.iter().any(|a| a.contains("repair gitdir link")));

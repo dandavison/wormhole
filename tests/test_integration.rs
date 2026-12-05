@@ -1169,10 +1169,23 @@ fn test_dashboard_renders_card_md() {
     test.create_project(&home_dir, &home_proj);
     test.create_task(&task_branch, &home_proj);
 
-    // Write card.md into the task's .task directory
+    // card.md lives in the worktree's git directory
     let worktree_path = test.task_worktree_path(&home_proj, &task_branch);
-    let card_md = format!("{}/.task/card.md", worktree_path);
-    std::fs::write(&card_md, "[my link](https://example.com)\n").unwrap();
+    let git_dir = Command::new("git")
+        .args(["rev-parse", "--absolute-git-dir"])
+        .current_dir(&worktree_path)
+        .output()
+        .unwrap();
+    let card_dir = format!(
+        "{}/wormhole",
+        String::from_utf8_lossy(&git_dir.stdout).trim()
+    );
+    std::fs::create_dir_all(&card_dir).unwrap();
+    std::fs::write(
+        format!("{}/card.md", card_dir),
+        "[my link](https://example.com)\n",
+    )
+    .unwrap();
 
     let html = test.http_get("/").unwrap();
 
@@ -1191,10 +1204,9 @@ fn test_dashboard_renders_card_md() {
 }
 
 #[test]
-fn test_task_worktree_agent_instructions() {
-    // Verify that task creation populates .task/CLAUDE.md and symlinks
-    // CLAUDE.md to it. Also verify that a pre-existing tracked CLAUDE.md is
-    // replaced via assume-unchanged.
+fn test_task_worktree_contains_only_the_checkout() {
+    // Task creation must not add files to the worktree, nor replace a tracked
+    // CLAUDE.md.
     let test = harness::WormholeTest::new(8961);
 
     let home_proj = format!("{}agent-inst", TEST_PREFIX);
@@ -1220,32 +1232,14 @@ fn test_task_worktree_agent_instructions() {
     test.create_task(&task_branch, &home_proj);
 
     let worktree_path = test.task_worktree_path(&home_proj, &task_branch);
-    let store_key = test.task_store_key(&task_branch, &home_proj);
 
-    // .task/CLAUDE.md should exist with project key
-    let task_claude_md =
-        std::fs::read_to_string(format!("{}/.task/CLAUDE.md", worktree_path)).unwrap();
-    assert!(
-        task_claude_md.contains(&store_key),
-        ".task/CLAUDE.md should contain project key '{}', got: {}",
-        store_key,
-        task_claude_md
-    );
-
-    // CLAUDE.md should be a symlink to .task/CLAUDE.md
-    let claude_link = std::fs::read_link(format!("{}/CLAUDE.md", worktree_path)).unwrap();
-    assert_eq!(
-        claude_link,
-        std::path::Path::new(".task/CLAUDE.md"),
-        "CLAUDE.md should be a symlink to .task/CLAUDE.md"
-    );
-
-    // Reading through the symlink should give the same content
-    let claude_content = std::fs::read_to_string(format!("{}/CLAUDE.md", worktree_path)).unwrap();
-    assert_eq!(
-        claude_content, task_claude_md,
-        "CLAUDE.md symlink should resolve to .task/CLAUDE.md content"
-    );
+    let status = Command::new("git")
+        .args(["status", "--porcelain", "--ignored"])
+        .current_dir(&worktree_path)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&status.stdout), "");
+    assert!(!std::path::Path::new(&format!("{}/CLAUDE.md", worktree_path)).is_symlink());
 }
 
 #[test]

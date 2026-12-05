@@ -630,6 +630,28 @@ mod tests {
     }
 
     #[test]
+    fn generate_card_writes_into_the_git_dir_not_the_working_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git {:?}: {:?}", args, output);
+            String::from_utf8_lossy(&output.stdout).trim().to_string()
+        };
+        git(&["init"]);
+
+        generate_card(dir.path(), &["echo hi".to_string()]);
+
+        let card = std::path::Path::new(&git(&["rev-parse", "--absolute-git-dir"]))
+            .join("wormhole/card.md");
+        assert!(std::fs::read_to_string(card).unwrap().contains("hi"));
+        assert_eq!(git(&["status", "--porcelain", "--ignored"]), "");
+    }
+
+    #[test]
     fn splice_into_empty() {
         let gen = format!("{}\nstuff\n{}", CARD_GENERATED_BEGIN, CARD_GENERATED_END);
         assert_eq!(splice_generated("", &gen), gen);

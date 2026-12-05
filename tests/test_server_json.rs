@@ -423,3 +423,104 @@ fn test_server_responds_while_task_worktree_is_being_removed() {
         elapsed
     );
 }
+
+fn write_hs_shim(shim_dir: &str, log_path: &str, sleep_secs: u64) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::remove_dir_all(shim_dir);
+    std::fs::create_dir_all(shim_dir).unwrap();
+    let shim = format!("{}/hs", shim_dir);
+    let sleep_line = if sleep_secs > 0 {
+        format!("sleep {}\n", sleep_secs)
+    } else {
+        String::new()
+    };
+    std::fs::write(
+        &shim,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n{}printf 'Alacritty\\n'\n",
+            log_path, sleep_line
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    format!("{}:{}", shim_dir, std::env::var("PATH").unwrap())
+}
+
+#[test]
+fn test_switch_with_explicit_land_in_does_not_query_hammerspoon() {
+    let shim_dir = "/tmp/wh-test-hs-18932";
+    let log_path = "/tmp/wh-test-hs-18932/hs.log";
+    let path = write_hs_shim(shim_dir, log_path, 0);
+
+    let test = harness::WormholeTest::new_with_env(18932, &[("PATH", &path)]);
+
+    let proj1 = format!("{}hs-skip-1", harness::TEST_PREFIX);
+    let proj2 = format!("{}hs-skip-2", harness::TEST_PREFIX);
+    let dir1 = format!("/tmp/{}", proj1);
+    let dir2 = format!("/tmp/{}", proj2);
+    init_git_repo(&dir1);
+    init_git_repo(&dir2);
+    test.create_project(&dir1, &proj1);
+    test.create_project(&dir2, &proj2);
+
+    // Clear any hs invocations from setup, then switch with explicit land-in=terminal.
+    let _ = std::fs::remove_file(log_path);
+    test.http_get(&format!(
+        "/project/switch/{}?land-in=terminal&sync=true",
+        proj1
+    ))
+    .unwrap();
+
+    let logged = std::fs::read_to_string(log_path).unwrap_or_default();
+    assert!(
+        logged.trim().is_empty(),
+        "expected no hammerspoon calls when land-in is explicit (and editor=none), got:\n{}",
+        logged
+    );
+}
+
+#[test]
+fn test_switch_queries_frontmost_application_without_blocking_server() {
+    let shim_dir = "/tmp/wh-test-hs-18933";
+    let log_path = "/tmp/wh-test-hs-18933/hs.log";
+    let path = write_hs_shim(shim_dir, log_path, 2);
+
+    let test = harness::WormholeTest::new_with_env(18933, &[("PATH", &path)]);
+
+    let proj1 = format!("{}hs-slow-1", harness::TEST_PREFIX);
+    let proj2 = format!("{}hs-slow-2", harness::TEST_PREFIX);
+    let dir1 = format!("/tmp/{}", proj1);
+    let dir2 = format!("/tmp/{}", proj2);
+    init_git_repo(&dir1);
+    init_git_repo(&dir2);
+    test.create_project(&dir1, &proj1);
+    test.create_project(&dir2, &proj2);
+
+    let _ = std::fs::remove_file(log_path);
+
+    // Switch without land-in to an already-open project so wormhole queries Hammerspoon.
+    test.http_get(&format!("/project/switch/{}", proj1))
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(400));
+
+    let start = std::time::Instant::now();
+    test.http_get("/project/list").unwrap();
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(1),
+        "/project/list took {:?} while hammerspoon was running",
+        elapsed
+    );
+
+    let logged = std::fs::read_to_string(log_path).unwrap_or_default();
+    assert!(
+        logged.contains("frontmostApplication"),
+        "expected current_application() to use hs.application.frontmostApplication(), got:\n{}",
+        logged
+    );
+    assert!(
+        !logged.contains("focusedWindow"),
+        "current_application() must not use hs.window.focusedWindow(), got:\n{}",
+        logged
+    );
+}

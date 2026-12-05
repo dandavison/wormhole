@@ -259,11 +259,9 @@ pub fn refresh_all() {
 }
 
 pub fn pin_current() {
-    let projects = projects::lock();
-    if let Some(current) = projects.current() {
+    let key = projects::lock().current().map(|p| p.store_key());
+    if let Some(key) = key {
         let app = hammerspoon::current_application();
-        let key = current.store_key();
-        drop(projects); // Release lock before modifying KV
         crate::kv::set_value_sync(&key, "land-in", app.as_str());
         hammerspoon::alert("📌");
         if debug() {

@@ -11,12 +11,9 @@ use crate::{config, ps};
 pub fn current_application() -> Application {
     match str::from_utf8(&execute(
         r#"
-        local focusedWindow = hs.window.focusedWindow()
-        if focusedWindow then
-            local app = focusedWindow:application()
-            if app then
-                print(app:title())
-            end
+        local app = hs.application.frontmostApplication()
+        if app then
+            print(app:title())
         end
     "#,
     ))
@@ -57,6 +54,7 @@ pub fn execute(lua: &str) -> Vec<u8> {
     let mut child = Command::new("hs")
         .arg("-c")
         .arg(lua)
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

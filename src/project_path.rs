@@ -21,12 +21,6 @@ impl ProjectPath {
     }
 
     pub fn open_with_options(&self, mutation: Mutation, land_in: Option<LandIn>) {
-        let mut projects = projects::lock();
-        let current_app = if projects.current().is_some() {
-            Some(hammerspoon::current_application())
-        } else {
-            None
-        };
         let project = self.project.clone();
         let is_already_open = project.is_open();
         // navigate() pre-rotates the ring then calls us with Mutation::None;
@@ -38,8 +32,9 @@ impl ProjectPath {
         let land_in = land_in
             .or_else(|| crate::wormhole::parse_land_in(self.project.kv.get("land-in")))
             .or_else(|| {
-                if is_already_open && is_explicit_switch {
-                    current_app.map(LandIn::from)
+                let has_current = projects::lock().current().is_some();
+                if is_already_open && is_explicit_switch && has_current {
+                    Some(LandIn::from(hammerspoon::current_application()))
                 } else {
                     None
                 }
@@ -53,12 +48,12 @@ impl ProjectPath {
             editor::open_workspace(&project);
         }
         if !matches!(land_in, Some(LandIn::Background)) {
+            let mut projects = projects::lock();
             projects.apply(mutation, &self.project.store_key());
+            if util::debug() {
+                projects.print();
+            }
         }
-        if util::debug() {
-            projects.print();
-        }
-        drop(projects);
         let select = !matches!(land_in, Some(LandIn::Background));
         let open_terminal = move || {
             config::TERMINAL

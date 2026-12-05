@@ -532,12 +532,23 @@ fn generate_cards(task_info: &[(ProjectKey, Option<String>, std::path::PathBuf)]
         .for_each(|(_, _, path)| generate_card(path, &commands));
 }
 
+/// The card for the task worktree at `path`. It is kept in the worktree's git
+/// directory so that it is not in the working tree and is deleted with the
+/// worktree.
+pub fn card_path(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    crate::git::git_dir(path).map(|d| d.join("wormhole").join("card.md"))
+}
+
 fn generate_card(path: &std::path::Path, commands: &[String]) {
     if !path.is_dir() {
         return;
     }
-    let task_dir = path.join(".task");
-    let _ = std::fs::create_dir_all(&task_dir);
+    let Some(card_path) = card_path(path) else {
+        return;
+    };
+    if let Some(card_dir) = card_path.parent() {
+        let _ = std::fs::create_dir_all(card_dir);
+    }
     let mut sections = Vec::new();
     for cmd in commands {
         let output = std::process::Command::new("sh")
@@ -563,7 +574,6 @@ fn generate_card(path: &std::path::Path, commands: &[String]) {
         sections.join("\n"),
         CARD_GENERATED_END,
     );
-    let card_path = task_dir.join("card.md");
     let existing = std::fs::read_to_string(&card_path).unwrap_or_default();
     let new_content = splice_generated(&existing, &generated);
     let _ = std::fs::write(card_path, new_content);

@@ -13,7 +13,7 @@ pub struct Move {
 /// latter each `<task>/<old>` becomes `<task>/<new>`, including task
 /// directories that git no longer lists. Then git's links between the repo and
 /// its worktrees are repaired, kv files are renamed to the new project keys,
-/// `.task/CLAUDE.md` files are given the new key, and editor workspace files
+/// and editor workspace files
 /// are deleted (wormhole writes them again on open; the editor's state for the
 /// old workspaces is lost).
 ///
@@ -88,9 +88,6 @@ pub fn rename_repo(
         .collect();
     repair_worktrees(&new_repo, &moved_worktrees)?;
 
-    for task in &tasks {
-        retarget_task_instructions(&new_base.join(task).join(new_name), &old_name, new_name)?;
-    }
     let state = crate::git::git_common_dir(&new_repo).join("wormhole");
     rename_kv_files(&state.join("kv"), &old_name, new_name)?;
     delete_workspaces(&state.join("workspaces"), &old_name)?;
@@ -144,22 +141,6 @@ fn repair_worktrees(repo: &Path, worktrees: &[PathBuf]) -> Result<(), String> {
     } else {
         Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
     }
-}
-
-/// `.task/CLAUDE.md` asks the agent to print the project key.
-fn retarget_task_instructions(worktree: &Path, old: &str, new: &str) -> Result<(), String> {
-    let path = worktree.join(".task/CLAUDE.md");
-    let Ok(content) = std::fs::read_to_string(&path) else {
-        return Ok(());
-    };
-    let retargeted = content.replace(
-        &format!("\u{1F4D6} {}:", old),
-        &format!("\u{1F4D6} {}:", new),
-    );
-    if retargeted != content {
-        std::fs::write(&path, retargeted).map_err(|e| format!("{}: {}", path.display(), e))?;
-    }
-    Ok(())
 }
 
 /// kv files are named `<repo>.json` and `<repo>_<branch>.json` (see `kv::kv_file`).
@@ -250,8 +231,6 @@ mod tests {
             ],
             &repo,
         );
-        fs::create_dir_all(task.join(".task")).unwrap();
-        fs::write(task.join(".task/CLAUDE.md"), "\u{1F4D6} old:feat/x\n").unwrap();
         let state = repo.join(".git/wormhole");
         fs::create_dir_all(state.join("workspaces")).unwrap();
         fs::write(state.join("workspaces/old.code-workspace"), "{}").unwrap();
@@ -332,17 +311,6 @@ mod tests {
             &f.worktrees.join("old/removed/old"),
             &f.worktrees.join("new/removed/new")
         )));
-    }
-
-    #[test]
-    fn task_instructions_carry_the_new_project_key() {
-        let f = fixture();
-        rename(&f);
-        let task = git::task_worktree_path(&f.worktrees, "new", "feat/x");
-        assert_eq!(
-            fs::read_to_string(task.join(".task/CLAUDE.md")).unwrap(),
-            "\u{1F4D6} new:feat/x\n"
-        );
     }
 
     #[test]

@@ -334,12 +334,7 @@ fn test_project_create_without_switching_tmux_or_ring_current() {
         .cli(&format!("wormhole project create '{}'", store_key))
         .unwrap();
     assert_eq!(out.trim(), expected_path);
-    assert!(
-        std::path::Path::new(&expected_path)
-            .join(".task/CLAUDE.md")
-            .exists(),
-        "Worktree should be set up with .task/CLAUDE.md"
-    );
+    assert!(std::path::Path::new(&expected_path).is_dir());
 
     // Must NOT have opened a tmux window or switched away from `proj`
     assert!(!test.tmux_window_exists(&store_key));

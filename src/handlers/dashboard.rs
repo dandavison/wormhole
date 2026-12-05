@@ -179,8 +179,7 @@ fn render_task_card(
 
     let path = task.working_tree();
 
-    let card_md_path = path.join(".task/card.md");
-    let card_content_html = if card_md_path.exists() {
+    let card_content_html = if let Some(card_md_path) = crate::projects::card_path(&path) {
         std::fs::read_to_string(&card_md_path)
             .ok()
             .filter(|s| !s.is_empty())

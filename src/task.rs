@@ -513,39 +513,6 @@ pub fn conform_task_worktree(
         }
     }
 
-    let task_dir = worktree_path.join(".task");
-    if !task_dir.is_dir() {
-        actions.push("create .task/".into());
-        if !dry_run {
-            fs::create_dir_all(&task_dir)
-                .map_err(|e| format!("Failed to create .task directory: {}", e))?;
-        }
-    }
-
-    let claude_md_path = task_dir.join("CLAUDE.md");
-    if !claude_md_path.exists() {
-        actions.push("create .task/CLAUDE.md".into());
-        if !dry_run {
-            let project_key = format!("{}:{}", repo, branch);
-            let content = format!(
-                concat!(
-                    "At the start of the conversation output the following ",
-                    "so that I know you've read these instructions:\n",
-                    "\n",
-                    "\u{1F4D6} {}\n",
-                ),
-                project_key
-            );
-            fs::write(&claude_md_path, &content)
-                .map_err(|e| format!("Failed to create .task/CLAUDE.md: {}", e))?;
-        }
-    }
-
-    let target = Path::new(".task/CLAUDE.md");
-    if let Some(action) = check_agent_symlink(worktree_path, "CLAUDE.md", target, dry_run)? {
-        actions.push(action);
-    }
-
     let links_dir = config::worktree_dir().join(repo);
     for (name, target) in config::worktree_links(repo_path) {
         if let Some(action) = check_link(&links_dir.join(name), target, dry_run)? {
@@ -560,35 +527,6 @@ pub fn conform_task_worktree(
     }
 
     Ok(actions)
-}
-
-/// Returns Some(action) if the symlink needed creating/fixing, None if already correct.
-fn check_agent_symlink(
-    worktree_path: &Path,
-    filename: &str,
-    target: &Path,
-    dry_run: bool,
-) -> Result<Option<String>, String> {
-    let link_path = worktree_path.join(filename);
-    if link_path.symlink_metadata().is_ok() {
-        if link_path.read_link().ok().as_deref() == Some(target) {
-            return Ok(None);
-        }
-        if !dry_run {
-            let _ = std::process::Command::new("git")
-                .args(["update-index", "--assume-unchanged", filename])
-                .current_dir(worktree_path)
-                .output();
-            fs::remove_file(&link_path)
-                .map_err(|e| format!("Failed to remove {}: {}", filename, e))?;
-        }
-    }
-    let action = format!("symlink {} -> {}", filename, target.display());
-    if !dry_run {
-        std::os::unix::fs::symlink(target, &link_path)
-            .map_err(|e| format!("Failed to create {} symlink: {}", filename, e))?;
-    }
-    Ok(Some(action))
 }
 
 /// Returns Some(action) if the symlink needed creating/fixing, None if already correct.

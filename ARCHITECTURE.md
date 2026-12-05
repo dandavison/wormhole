@@ -88,7 +88,6 @@ pub fn create_task(repo: &str, branch: &str) -> Result<Project, String> {
     let worktree_base = git::worktree_base_path(&repo_path);
     let worktree_path = worktree_base.join(branch);
     git::create_worktree(&repo_path, branch, &worktree_path)?;
-    // ...creates .task/, CLAUDE.md, .gitattributes
 }
 ```
 
@@ -142,7 +141,6 @@ HTTP /project/switch/{name}
 HTTP /project/create/{branch}?home-project={repo}
   → task::create_task()
     → git::create_worktree()
-    → create .task/, CLAUDE.md
     → projects.add()
   → task::open_task()
 ```

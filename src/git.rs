@@ -25,6 +25,21 @@ pub fn git_common_dir(repo_path: &Path) -> PathBuf {
     repo_path.join(".git")
 }
 
+/// The git directory of the working tree at `path`: for a linked worktree,
+/// its private `<common dir>/worktrees/<name>`, which git deletes with the
+/// worktree.
+pub fn git_dir(path: &Path) -> Option<PathBuf> {
+    let output = Command::new("git")
+        .args(["rev-parse", "--absolute-git-dir"])
+        .current_dir(path)
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()))
+}
+
 pub fn is_git_repo(path: &Path) -> bool {
     Command::new("git")
         .args(["rev-parse", "--is-inside-work-tree"])

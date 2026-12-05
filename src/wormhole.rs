@@ -292,17 +292,11 @@ async fn route_with_params(
     }
     if path == "/project/close-all" {
         let remove = params.remove;
-        return require_post(method, || {
-            project::close_all(remove);
-            Response::new(Body::from(""))
-        });
+        return require_post_async(method, || project::close_all(remove)).await;
     }
     if let Some(name) = path.strip_prefix("/project/close/") {
         let remove = params.remove;
-        return require_post(method, || {
-            project::close(name, remove);
-            Response::new(Body::from(""))
-        });
+        return require_post_async(method, || project::close(name, remove)).await;
     }
     if let Some(name) = path.strip_prefix("/project/show/") {
         return project::show(Some(name.trim()));

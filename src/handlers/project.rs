@@ -147,38 +147,65 @@ pub fn debug_projects() -> Response<Body> {
 
 /// The projects lock is not held while closing windows or removing the
 /// worktree, since those can be slow and every other request needs the lock.
-fn close_project(name: &str, remove: bool) {
-    let project = resolve(&projects::lock(), name);
-    if let Some(p) = project {
-        config::TERMINAL.close(&p);
-        config::editor().close(&p);
-        if remove && p.is_task() {
-            crate::serve_web::manager().stop(&p.store_key().to_string());
-            if let Some(worktree_path) = p.worktree_path() {
-                if let Err(e) = crate::git::remove_worktree(&p.repo_path, &worktree_path) {
-                    eprintln!("Failed to remove worktree: {}", e);
-                }
-            }
-            crate::kv::delete_kv_file(&p);
+/// A task whose worktree could not be removed stays in the store.
+fn close_project(name: &str, remove: bool) -> Result<(), String> {
+    let p =
+        resolve(&projects::lock(), name).ok_or_else(|| format!("Project '{}' not found", name))?;
+    config::TERMINAL.close(&p);
+    config::editor().close(&p);
+    if remove && p.is_task() {
+        crate::serve_web::manager().stop(&p.store_key().to_string());
+        if let Some(worktree_path) = p.worktree_path() {
+            crate::git::remove_worktree(&p.repo_path, &worktree_path)
+                .map_err(|e| format!("Failed to remove worktree of {}: {}", name, e))?;
         }
-        let mut projects = projects::lock();
-        if remove {
-            projects.remove(&p.store_key());
-        } else if p.is_task() {
-            projects.remove_from_ring(&p.store_key());
-        }
+        crate::kv::delete_kv_file(&p);
     }
-    projects::lock().print();
+    let mut projects = projects::lock();
+    if remove {
+        projects.remove(&p.store_key());
+    } else if p.is_task() {
+        projects.remove_from_ring(&p.store_key());
+    }
+    projects.print();
+    Ok(())
 }
 
-fn close_projects(keys: &[String], remove: bool) {
+/// Close every project in `keys`, going on past failures, and return the
+/// failures.
+fn close_projects(keys: &[String], remove: bool) -> Result<(), String> {
     let successor = rotate_past_current_if_closing(keys);
+    let mut errors = Vec::new();
     for key in keys {
-        close_project(key, remove);
+        if let Err(e) = close_project(key, remove) {
+            errors.push(e);
+        }
         thread::sleep(Duration::from_millis(200));
     }
     if let Some(project_path) = successor {
         project_path.open_with_options(Mutation::None, None);
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n"))
+    }
+}
+
+/// Run `close` off the async runtime, since closing does I/O, and respond once
+/// it is done: with its failures, if any.
+async fn respond_when_closed(
+    close: impl FnOnce() -> Result<(), String> + Send + 'static,
+) -> Response<Body> {
+    let result = tokio::task::spawn_blocking(close)
+        .await
+        .unwrap_or_else(|e| Err(format!("close failed: {}", e)));
+    match result {
+        Ok(()) => Response::new(Body::from("")),
+        Err(e) => Response::builder()
+            .status(StatusCode::INTERNAL_SERVER_ERROR)
+            .body(Body::from(e))
+            .unwrap(),
     }
 }
 
@@ -218,7 +245,7 @@ fn resolve(projects: &projects::Projects, name: &str) -> Option<Project> {
         .or_else(|| projects.by_path(std::path::Path::new(name)))
 }
 
-fn close_all_projects(remove: bool) {
+fn close_all_projects(remove: bool) -> Result<(), String> {
     let keys: Vec<_> = {
         let projects = projects::lock();
         let window_names = config::TERMINAL.window_names();
@@ -229,7 +256,7 @@ fn close_all_projects(remove: bool) {
             .map(|p| p.store_key().to_string())
             .collect()
     };
-    close_projects(&keys, remove);
+    close_projects(&keys, remove)
 }
 
 /// Refresh all in-memory data from external sources (fs, github)
@@ -341,9 +368,9 @@ fn focus_current(land_in: crate::wormhole::LandIn) -> Response<Body> {
     Response::new(Body::from(""))
 }
 
-pub fn close(name: &str, remove: bool) {
+pub async fn close(name: &str, remove: bool) -> Response<Body> {
     let names = [name.trim().to_string()];
-    thread::spawn(move || close_projects(&names, remove));
+    respond_when_closed(move || close_projects(&names, remove)).await
 }
 
 pub async fn close_many(req: Request<Body>, remove: bool) -> Response<Body> {
@@ -370,12 +397,11 @@ pub async fn close_many(req: Request<Body>, remove: bool) -> Response<Body> {
         }
     };
     let names: Vec<String> = request.names.iter().map(|n| n.trim().to_string()).collect();
-    thread::spawn(move || close_projects(&names, remove));
-    Response::new(Body::from(""))
+    respond_when_closed(move || close_projects(&names, remove)).await
 }
 
-pub fn close_all(remove: bool) {
-    thread::spawn(move || close_all_projects(remove));
+pub async fn close_all(remove: bool) -> Response<Body> {
+    respond_when_closed(move || close_all_projects(remove)).await
 }
 
 pub fn show(name: Option<&str>) -> Response<Body> {

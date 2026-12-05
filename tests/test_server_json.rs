@@ -76,9 +76,6 @@ fn test_task_remove_deletes_kv_file() {
     test.http_post(&format!("/project/close/{}?remove=true", store_key))
         .unwrap();
 
-    // Wait for removal to complete
-    std::thread::sleep(std::time::Duration::from_millis(500));
-
     // KV file should be deleted
     assert!(
         !std::path::Path::new(&kv_file).exists(),
@@ -114,6 +111,74 @@ fn test_kv_set_by_path_inside_task_worktree() {
         test.http_get(&format!("/kv/{}/status", store_key)).unwrap(),
         "done"
     );
+}
+
+/// `project close --remove` returns once the worktree is removed, so that the
+/// caller can then delete the branch.
+#[test]
+fn test_close_remove_returns_after_worktree_is_removed() {
+    let test = harness::WormholeTest::new(18951);
+
+    let home_proj = format!("{}close-remove-waits", harness::TEST_PREFIX);
+    let home_dir = format!("/tmp/{}", home_proj);
+    let branch = format!("{}close-remove-waits-task", harness::TEST_PREFIX);
+
+    init_git_repo(&home_dir);
+    test.create_project(&home_dir, &home_proj);
+    test.create_task(&branch, &home_proj);
+    let store_key = test.task_store_key(&branch, &home_proj);
+    let worktree = test.task_worktree_path(&home_proj, &branch);
+
+    test.cli(&format!("wormhole project close --remove '{}'", store_key))
+        .unwrap();
+
+    assert!(
+        !std::path::Path::new(&worktree).exists(),
+        "worktree should be gone when close --remove returns: {}",
+        worktree
+    );
+    let delete = std::process::Command::new("git")
+        .args(["branch", "-D", &branch])
+        .current_dir(&home_dir)
+        .output()
+        .unwrap();
+    assert!(
+        delete.status.success(),
+        "branch should be deletable when close --remove returns: {}",
+        String::from_utf8_lossy(&delete.stderr)
+    );
+}
+
+/// `project close --remove` fails when the worktree cannot be removed.
+#[test]
+fn test_close_remove_fails_when_worktree_cannot_be_removed() {
+    let test = harness::WormholeTest::new(18952);
+
+    let home_proj = format!("{}close-remove-fails", harness::TEST_PREFIX);
+    let home_dir = format!("/tmp/{}", home_proj);
+    let branch = format!("{}close-remove-fails-task", harness::TEST_PREFIX);
+
+    init_git_repo(&home_dir);
+    test.create_project(&home_dir, &home_proj);
+    test.create_task(&branch, &home_proj);
+    let store_key = test.task_store_key(&branch, &home_proj);
+    let worktree = test.task_worktree_path(&home_proj, &branch);
+    // `git worktree remove --force` refuses a locked worktree.
+    let lock = std::process::Command::new("git")
+        .args(["worktree", "lock", &worktree])
+        .current_dir(&home_dir)
+        .output()
+        .unwrap();
+    assert!(lock.status.success());
+
+    let result = test.cli(&format!("wormhole project close --remove '{}'", store_key));
+
+    let _ = std::process::Command::new("git")
+        .args(["worktree", "unlock", &worktree])
+        .current_dir(&home_dir)
+        .output();
+    let error = result.expect_err("close --remove of a locked worktree should fail");
+    assert!(error.contains("locked"), "{}", error);
 }
 
 /// `project close` (without --remove) leaves the task's worktree on disk, so the

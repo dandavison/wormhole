@@ -1503,6 +1503,56 @@ fn test_run_in_terminal() {
     );
 }
 
+#[test]
+fn test_terminal_run_defaults_cwd_to_working_tree_with_cors() {
+    let test = harness::WormholeTest::new(18930);
+
+    let proj = format!("{}terminal-run-default-cwd", TEST_PREFIX);
+    let dir = format!("/tmp/{}", proj);
+    init_git_repo(&dir);
+    let canonical_dir = std::fs::canonicalize(&dir)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    test.create_project(&dir, &proj);
+
+    let cmd = "printf RAN:%s\\\\n \"$PWD\"; sleep 300";
+    let url = format!(
+        "http://127.0.0.1:18930/terminal/run?project={}&cmd={}",
+        proj,
+        urlencode(cmd)
+    );
+    let output = Command::new("curl")
+        .args(["-s", "-i", "-X", "POST", &url])
+        .output()
+        .unwrap();
+    let response = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        response.starts_with("HTTP/1.1 200 "),
+        "expected 200 OK without cwd, got:\n{}",
+        response
+    );
+    assert!(
+        response
+            .to_lowercase()
+            .contains("access-control-allow-origin: *"),
+        "expected CORS header on /terminal/run, got:\n{}",
+        response
+    );
+
+    let expected = format!("RAN:{}", canonical_dir);
+    assert!(
+        test.wait_until(
+            || test.pane_showing(&expected).is_some()
+                || test.pane_showing(&format!("RAN:{}", dir)).is_some(),
+            10
+        ),
+        "expected {:?} on screen in some pane of {}",
+        expected,
+        test.pane_listing()
+    );
+}
+
 fn urlencode(value: &str) -> String {
     value
         .bytes()

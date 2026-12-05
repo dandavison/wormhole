@@ -116,4 +116,61 @@ test.describe('new PR UI', () => {
     await expect(headerButtons.locator('.wormhole-btn-terminal')).toBeVisible();
     await expect(page.locator('#timeline .wormhole-buttons')).toHaveCount(0);
   });
+
+  test('delta button appears next to terminal button on PR pages and opens PR in delta', async ({ context }) => {
+    const page = await context.newPage();
+    let terminalRunUrl: URL | null = null;
+
+    await page.route('https://github.com/temporalio/temporal/pull/11350', (r) =>
+      r.fulfill({ contentType: 'text/html', body: PAGE })
+    );
+    await page.route('http://localhost:7117/**', (r) => {
+      const url = new URL(r.request().url());
+      if (url.pathname === '/project/describe') {
+        return r.fulfill({ contentType: 'application/json', body: TASK });
+      }
+      if (url.pathname === '/terminal/run' && r.request().method() === 'POST') {
+        terminalRunUrl = url;
+        return r.fulfill({ contentType: 'application/json', body: '{}' });
+      }
+      return r.fulfill({ status: 404, body: '' });
+    });
+
+    await page.goto('https://github.com/temporalio/temporal/pull/11350');
+
+    const buttons = page.locator('.wormhole-buttons');
+    await expect(buttons).toBeVisible({ timeout: 10000 });
+    await expect(buttons.locator('.wormhole-btn-terminal')).toBeVisible();
+    const deltaBtn = buttons.locator('.wormhole-btn-delta');
+    await expect(deltaBtn).toBeVisible();
+    await expect(deltaBtn.locator('svg')).toBeVisible();
+
+    await deltaBtn.click();
+
+    await expect.poll(() => terminalRunUrl, { timeout: 5000 }).not.toBeNull();
+    expect(terminalRunUrl!.searchParams.get('project')).toBe('temporal:fredtzeng/saa-req-id-op');
+    expect(terminalRunUrl!.searchParams.get('cmd')).toBe('delta tui -k RR');
+  });
+
+  test('delta button does not appear on non-PR repo pages', async ({ context }) => {
+    const page = await context.newPage();
+    const repoTask = JSON.stringify({ name: 'temporal', kind: 'project' });
+    await page.route('https://github.com/temporalio/temporal', (r) =>
+      r.fulfill({ contentType: 'text/html', body: PAGE })
+    );
+    await page.route('http://localhost:7117/**', (r) => {
+      const url = new URL(r.request().url());
+      if (url.pathname === '/project/describe') {
+        return r.fulfill({ contentType: 'application/json', body: repoTask });
+      }
+      return r.fulfill({ contentType: 'application/json', body: '{}' });
+    });
+
+    await page.goto('https://github.com/temporalio/temporal');
+
+    const buttons = page.locator('.wormhole-buttons');
+    await expect(buttons).toBeVisible({ timeout: 10000 });
+    await expect(buttons.locator('.wormhole-btn-terminal')).toBeVisible();
+    await expect(buttons.locator('.wormhole-btn-delta')).toHaveCount(0);
+  });
 });

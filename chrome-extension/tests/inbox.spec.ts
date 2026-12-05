@@ -67,4 +67,50 @@ test.describe('GitHub PR inbox', () => {
       .toContain('/project/switch/temporal:fix-standalone');
     await expect.poll(() => switchTarget).toContain('land-in=terminal-only');
   });
+
+  test('each PR row gets a delta button that creates the task and opens it in delta', async ({ context }) => {
+    const page = await context.newPage();
+
+    let createRef: string | null = null;
+    let terminalRunUrl: URL | null = null;
+
+    await page.route('https://github.com/pulls/inbox', (route) =>
+      route.fulfill({ contentType: 'text/html', body: INBOX_HTML })
+    );
+
+    await page.route('http://localhost:7117/**', (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === '/project/describe') {
+        return route.fulfill({ contentType: 'application/json', body: '{}' });
+      }
+      if (url.pathname === '/project/create-from-github-ref') {
+        createRef = url.searchParams.get('ref');
+        return route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({ created: 'temporal:fix-standalone (created)' }),
+        });
+      }
+      if (url.pathname === '/terminal/run' && route.request().method() === 'POST') {
+        terminalRunUrl = url;
+        return route.fulfill({ contentType: 'application/json', body: '{}' });
+      }
+      return route.fulfill({ status: 404, body: '' });
+    });
+
+    await page.goto('https://github.com/pulls/inbox');
+
+    const buttons = page.locator('.wormhole-buttons');
+    await expect(buttons).toBeVisible({ timeout: 10000 });
+    const deltaBtn = buttons.locator('.wormhole-btn-delta');
+    await expect(deltaBtn.locator('svg')).toBeVisible();
+
+    await deltaBtn.click();
+
+    await expect
+      .poll(() => createRef, { timeout: 5000 })
+      .toBe('https://github.com/temporalio/temporal/pull/11344');
+    await expect.poll(() => terminalRunUrl, { timeout: 5000 }).not.toBeNull();
+    expect(terminalRunUrl!.searchParams.get('project')).toBe('temporal:fix-standalone');
+    expect(terminalRunUrl!.searchParams.get('cmd')).toBe('delta tui -k RR');
+  });
 });

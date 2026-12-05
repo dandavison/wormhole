@@ -490,9 +490,22 @@ where
     }
 }
 
+/// The key of the project a kv request is for: `project` is a project key, or
+/// a path inside a project, as the CLI sends when no name is given.
+fn kv_project_key(project: &str) -> crate::project::ProjectKey {
+    let key = crate::project::ProjectKey::parse(project);
+    let projects = crate::projects::lock();
+    if projects.by_key(&key).is_some() {
+        return key;
+    }
+    projects
+        .by_path(std::path::Path::new(project))
+        .map(|p| p.store_key())
+        .unwrap_or(key)
+}
+
 async fn handle_kv_request(method: &Method, kv_path: &str, req: Request<Body>) -> Response<Body> {
     use crate::kv;
-    use crate::project::ProjectKey;
 
     let decoded: Vec<String> = kv_path
         .split('/')
@@ -508,7 +521,7 @@ async fn handle_kv_request(method: &Method, kv_path: &str, req: Request<Body>) -
         [""] => kv::list_all_kv_fresh(),
         [project] => {
             if method == Method::GET {
-                let key = ProjectKey::parse(project);
+                let key = kv_project_key(project);
                 kv::get_project_kv(&key)
             } else {
                 Response::builder()
@@ -518,7 +531,7 @@ async fn handle_kv_request(method: &Method, kv_path: &str, req: Request<Body>) -
             }
         }
         [project, kv_key] => {
-            let key = ProjectKey::parse(project);
+            let key = kv_project_key(project);
             match *method {
                 Method::GET => kv::get_value(&key, kv_key),
                 Method::PUT => {

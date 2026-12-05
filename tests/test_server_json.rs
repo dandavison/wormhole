@@ -87,6 +87,35 @@ fn test_task_remove_deletes_kv_file() {
     );
 }
 
+/// `wormhole project done` with no name sends the current directory: a kv
+/// request may identify a task by a path inside its worktree.
+#[test]
+fn test_kv_set_by_path_inside_task_worktree() {
+    let test = harness::WormholeTest::new(18950);
+
+    let home_proj = format!("{}kv-by-path", harness::TEST_PREFIX);
+    let home_dir = format!("/tmp/{}", home_proj);
+    let branch = format!("{}kv-by-path-task", harness::TEST_PREFIX);
+
+    init_git_repo(&home_dir);
+    test.create_project(&home_dir, &home_proj);
+    test.create_task(&branch, &home_proj);
+
+    let store_key = test.task_store_key(&branch, &home_proj);
+    let worktree = test.task_worktree_path(&home_proj, &branch);
+    let encoded =
+        percent_encoding::utf8_percent_encode(&worktree, percent_encoding::NON_ALPHANUMERIC)
+            .to_string();
+
+    test.http_put(&format!("/kv/{}/status", encoded), "done")
+        .unwrap();
+
+    assert_eq!(
+        test.http_get(&format!("/kv/{}/status", store_key)).unwrap(),
+        "done"
+    );
+}
+
 /// `project close` (without --remove) leaves the task's worktree on disk, so the
 /// task must remain offered by the picker: out of `current`, but in `available`.
 #[test]

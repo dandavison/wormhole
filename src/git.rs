@@ -1346,13 +1346,17 @@ detached
 
         // Reject --base if target branch already exists
         let wt2 = repo.join("worktrees/parent-b__child-dup");
-        let err = create_worktree_from(&repo, &wt2, "parent-b__child", Some("parent-b")).unwrap_err();
+        let err =
+            create_worktree_from(&repo, &wt2, "parent-b__child", Some("parent-b")).unwrap_err();
         assert!(err.contains("already exists"), "unexpected error: {err}");
 
         // Reject --base if base ref does not exist
         let wt3 = repo.join("worktrees/missing-base");
         let err = create_worktree_from(&repo, &wt3, "new-branch", Some("no-such-ref")).unwrap_err();
-        assert!(err.contains("git worktree add failed"), "unexpected error: {err}");
+        assert!(
+            err.contains("git worktree add failed"),
+            "unexpected error: {err}"
+        );
     }
 
     #[test]

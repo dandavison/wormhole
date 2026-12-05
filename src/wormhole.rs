@@ -314,7 +314,11 @@ async fn route_with_params(
         return require_post(method, || project::refresh_task_cache(name));
     }
     if let Some(branch) = path.strip_prefix("/project/create/") {
-        return project::create_task(branch, params.home_project.as_deref(), params.base.as_deref());
+        return project::create_task(
+            branch,
+            params.home_project.as_deref(),
+            params.base.as_deref(),
+        );
     }
     if let Some(name) = path.strip_prefix("/project/switch/") {
         return cors_response(project::switch(name, params, params.sync));

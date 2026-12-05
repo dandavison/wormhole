@@ -426,13 +426,8 @@ pub(super) fn create(
             }
             return Ok(None);
         }
-        let created = ensure_task_resolved(
-            client,
-            effective_repo,
-            &branch,
-            None,
-            opts.base.as_deref(),
-        )?;
+        let created =
+            ensure_task_resolved(client, effective_repo, &branch, None, opts.base.as_deref())?;
         return Ok(Some(created));
     }
 

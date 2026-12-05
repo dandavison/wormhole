@@ -335,7 +335,9 @@ fn test_project_create_without_switching_tmux_or_ring_current() {
         .unwrap();
     assert_eq!(out.trim(), expected_path);
     assert!(
-        std::path::Path::new(&expected_path).join(".task/CLAUDE.md").exists(),
+        std::path::Path::new(&expected_path)
+            .join(".task/CLAUDE.md")
+            .exists(),
         "Worktree should be set up with .task/CLAUDE.md"
     );
 

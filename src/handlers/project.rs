@@ -807,11 +807,10 @@ mod tests {
         git_init(&repo);
         std::fs::create_dir_all(&subdir).unwrap();
 
-        let resolved = with_clean_projects(|projects| {
-            resolve_project(projects, subdir.to_str().unwrap())
-        })
-        .unwrap()
-        .expect("subdir of git repo should resolve");
+        let resolved =
+            with_clean_projects(|projects| resolve_project(projects, subdir.to_str().unwrap()))
+                .unwrap()
+                .expect("subdir of git repo should resolve");
 
         assert_eq!(resolved.project.repo_path, canonical(&repo));
         assert_eq!(resolved.project.repo_name.as_str(), "wh-test-repo");
@@ -867,9 +866,8 @@ mod tests {
         let dir = temp.path().join("wh-test-not-a-repo");
         std::fs::create_dir_all(&dir).unwrap();
 
-        let result = with_clean_projects(|projects| {
-            resolve_project(projects, dir.to_str().unwrap())
-        });
+        let result =
+            with_clean_projects(|projects| resolve_project(projects, dir.to_str().unwrap()));
 
         assert!(result.is_err());
     }

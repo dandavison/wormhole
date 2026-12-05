@@ -761,13 +761,22 @@ fn ensure_task_resolved(
 fn resolve_effective_repo(
     repo: &str,
     home_project: Option<&str>,
-    _cwd: Option<&std::path::Path>,
+    cwd: Option<&std::path::Path>,
 ) -> Option<String> {
     if !repo.is_empty() {
-        Some(repo.to_string())
-    } else {
-        home_project.map(str::to_string)
+        return Some(repo.to_string());
     }
+    if let Some(hp) = home_project {
+        return Some(hp.to_string());
+    }
+    let dir = cwd?;
+    if !crate::git::is_git_repo(dir) {
+        return None;
+    }
+    let common_dir = crate::git::git_common_dir(dir);
+    let common_dir = std::fs::canonicalize(&common_dir).unwrap_or(common_dir);
+    let main_repo = common_dir.parent()?;
+    Some(config::canonical_project_name(main_repo).to_string())
 }
 
 #[cfg(test)]

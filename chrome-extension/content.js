@@ -74,6 +74,12 @@ function createButtons(info, ref) {
         `;
     }
 
+    if (isPrUrl(ref)) {
+        html += `
+            <button class="wormhole-btn wormhole-btn-icon wormhole-btn-delta" title="Open PR in delta"><svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M10 2.2L17.6 17.5H2.4ZM9.02 7.42L4.77 16H13.28Z"/></svg></button>
+        `;
+    }
+
     if (!html) return null;
 
     container.innerHTML = html;
@@ -84,6 +90,15 @@ function createButtons(info, ref) {
             e.preventDefault();
             e.stopPropagation();
             openTarget(ref, info, 'terminal-only', termBtn);
+        });
+    }
+
+    const deltaBtn = container.querySelector('.wormhole-btn-delta');
+    if (deltaBtn) {
+        deltaBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openInDelta(ref, info, deltaBtn);
         });
     }
 
@@ -574,6 +589,27 @@ async function openTarget(ref, info, landIn, btn) {
     }
 }
 
+// Open a PR in delta: resolve or create the task, then run `delta tui -k RR` in its terminal.
+async function openInDelta(ref, info, btn) {
+    if (btn) { btn.style.opacity = '0.5'; btn.disabled = true; }
+    try {
+        const name = await resolveTaskName(ref, info);
+        if (!name) {
+            console.warn('[Wormhole] nothing to open in delta (no task or PR ref)');
+            return;
+        }
+        const resp = await fetch(
+            `${WORMHOLE_BASE}/terminal/run?project=${encodeURIComponent(name)}&cmd=${encodeURIComponent('delta tui -k RR')}`,
+            { method: 'POST' }
+        );
+        if (!resp.ok) console.warn('[Wormhole] terminal/run failed:', await resp.text());
+    } catch (err) {
+        console.warn('[Wormhole] openInDelta error:', err.message);
+    } finally {
+        if (btn) { btn.style.opacity = ''; btn.disabled = false; }
+    }
+}
+
 async function toggleVSCodeFor(ref, info, vscodeBtn) {
     if (vscodeExpanded) {
         toggleVSCode(info?.name, vscodeBtn);
@@ -626,10 +662,15 @@ function injectStyles() {
             background: transparent;
             opacity: 1;
         }
-        .wormhole-btn-icon img {
+        .wormhole-btn-icon img,
+        .wormhole-btn-icon svg {
             width: 20px;
             height: 20px;
             display: block;
+        }
+        .wormhole-btn-delta,
+        .wormhole-btn-delta:hover {
+            color: var(--fgColor-default, #24292f);
         }
         .wormhole-btn-vscode.active {
             opacity: 1;

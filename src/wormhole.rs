@@ -171,7 +171,7 @@ async fn route(
                     .unwrap(),
             }
         }),
-        "/project/create-from-github-ref" => require_post(method, || {
+        "/project/create-from-github-ref" => cors_response(require_post(method, || {
             let ref_str = match params.github_ref {
                 Some(ref r) => r.as_str(),
                 None => {
@@ -207,7 +207,7 @@ async fn route(
                     .body(Body::from(e))
                     .unwrap(),
             }
-        }),
+        })),
         "/doctor/conform" => require_post(method, || doctor::conform(params.dry_run)),
         "/doctor/persisted-data" => doctor::persisted_data(),
         "/doctor/editor-windows" => doctor::list_editor_windows(),
@@ -230,14 +230,14 @@ async fn route(
         "/terminal/pane-directories" => Response::new(Body::from(
             crate::tmux::visible_pane_directories().join("\n"),
         )),
-        "/terminal/run" => require_post(method, || {
+        "/terminal/run" => cors_response(require_post(method, || {
             run_in_terminal(
                 params.project.as_deref(),
                 params.cwd.as_deref(),
                 params.cmd.as_deref(),
                 params.pid,
             )
-        }),
+        })),
         "/conversations/sync" => require_post(method, || {
             let projects = project_dirs_for_sync();
             let filter: Option<Vec<&str>> = params
@@ -563,14 +563,18 @@ fn run_in_terminal(
     cmd: Option<&str>,
     pid: Option<u32>,
 ) -> Response<Body> {
-    let (Some(project_key), Some(cwd), Some(cmd)) = (project_key, cwd, cmd) else {
+    let (Some(project_key), Some(cmd)) = (project_key, cmd) else {
         return Response::builder()
             .status(StatusCode::BAD_REQUEST)
-            .body(Body::from("?project=, ?cwd= and ?cmd= are all required"))
+            .body(Body::from("?project= and ?cmd= are required"))
             .unwrap();
     };
 
-    let (pk, dir, command) = (project_key.to_string(), cwd.to_string(), cmd.to_string());
+    let (pk, dir, command) = (
+        project_key.to_string(),
+        cwd.map(|s| s.to_string()),
+        cmd.to_string(),
+    );
     thread::spawn(move || {
         if let Err(e) = project::open_project(&pk, Some(LandIn::TerminalOnly)) {
             ps!("terminal/run: {}", e);
@@ -587,6 +591,7 @@ fn run_in_terminal(
             store.by_key(&crate::project::ProjectKey::parse(&pk))
         };
         if let Some(project) = project {
+            let dir = dir.unwrap_or_else(|| project.working_tree().to_string_lossy().to_string());
             crate::tmux::run_in_pane(&project, &dir, &command);
         }
     });

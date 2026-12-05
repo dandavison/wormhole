@@ -343,6 +343,7 @@ pub(super) struct CreatedTask {
 
 pub(super) struct CreateOptions {
     pub home_project: Option<String>,
+    pub base: Option<String>,
     pub dry_run: bool,
     /// Allow interactive prompts (e.g. JIRA home/branch selection).
     pub interactive: bool,
@@ -354,6 +355,7 @@ pub(super) fn project_create(
     client: &Client,
     target: &str,
     home_project: Option<String>,
+    base: Option<String>,
     dry_run: bool,
     output: &str,
 ) -> Result<(), String> {
@@ -362,6 +364,7 @@ pub(super) fn project_create(
         target,
         &CreateOptions {
             home_project,
+            base,
             dry_run,
             interactive: false,
             quiet_stdout: true,
@@ -398,6 +401,9 @@ pub(super) fn create(
 
     // GitHub ref (PR or issue): non-interactive flow via server
     if let CreateTarget::GithubRef(ref github_ref) = create_target {
+        if opts.base.is_some() {
+            return Err("--base is only supported for repo:branch or :branch targets".to_string());
+        }
         return create_from_github_ref(client, github_ref, opts);
     }
 
@@ -420,11 +426,20 @@ pub(super) fn create(
             }
             return Ok(None);
         }
-        let created = ensure_task_resolved(client, effective_repo, &branch, None)?;
+        let created = ensure_task_resolved(
+            client,
+            effective_repo,
+            &branch,
+            None,
+            opts.base.as_deref(),
+        )?;
         return Ok(Some(created));
     }
 
     // JIRA key/URL flow
+    if opts.base.is_some() {
+        return Err("--base is only supported for repo:branch or :branch targets".to_string());
+    }
     let CreateTarget::JiraKey(jira_key) = create_target else {
         unreachable!();
     };
@@ -698,7 +713,7 @@ fn ensure_task(
     branch: &str,
     jira_key: Option<&str>,
 ) -> Result<CreatedTask, String> {
-    ensure_task_resolved(client, Some(home), branch, jira_key)
+    ensure_task_resolved(client, Some(home), branch, jira_key, None)
 }
 
 fn ensure_task_resolved(
@@ -706,10 +721,24 @@ fn ensure_task_resolved(
     home: Option<&str>,
     branch: &str,
     jira_key: Option<&str>,
+    base: Option<&str>,
 ) -> Result<CreatedTask, String> {
-    let url = match home {
-        Some(h) => format!("/project/create/{}?home-project={}", branch, h),
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    let path = match home {
+        Some(h) => {
+            query.append_pair("home-project", h);
+            format!("/project/create/{}", branch)
+        }
         None => format!("/project/create/:{}", branch),
+    };
+    if let Some(b) = base {
+        query.append_pair("base", b);
+    }
+    let qs = query.finish();
+    let url = if qs.is_empty() {
+        path
+    } else {
+        format!("{}?{}", path, qs)
     };
     let response = client.get(&url)?;
     let parsed: serde_json::Value =

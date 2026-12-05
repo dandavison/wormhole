@@ -429,7 +429,11 @@ pub fn refresh_project(name: &str) -> Response<Body> {
     }
 }
 
-pub fn create_task(name_or_branch: &str, home_project: Option<&str>) -> Response<Body> {
+pub fn create_task(
+    name_or_branch: &str,
+    home_project: Option<&str>,
+    base: Option<&str>,
+) -> Response<Body> {
     let name_or_branch = name_or_branch.trim();
     let (repo, branch) = match home_project {
         Some(r) => (r.to_string(), name_or_branch.to_string()),
@@ -453,7 +457,7 @@ pub fn create_task(name_or_branch: &str, home_project: Option<&str>) -> Response
             }
         },
     };
-    match crate::task::create_task(&repo, &branch) {
+    match crate::task::create_task_with_base(&repo, &branch, base) {
         Ok(task) => {
             let json = serde_json::json!({
                 "project_key": task.store_key().to_string(),

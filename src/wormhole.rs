@@ -61,6 +61,7 @@ pub struct QueryParams {
     pub line: Option<usize>,
     pub home_project: Option<String>,
     pub branch: Option<String>,
+    pub base: Option<String>,
     pub sync: bool,
     pub pwd: Option<String>,
     pub active: bool,
@@ -313,7 +314,7 @@ async fn route_with_params(
         return require_post(method, || project::refresh_task_cache(name));
     }
     if let Some(branch) = path.strip_prefix("/project/create/") {
-        return project::create_task(branch, params.home_project.as_deref());
+        return project::create_task(branch, params.home_project.as_deref(), params.base.as_deref());
     }
     if let Some(name) = path.strip_prefix("/project/switch/") {
         return cors_response(project::switch(name, params, params.sync));
@@ -692,6 +693,7 @@ impl QueryParams {
             line: None,
             home_project: None,
             branch: None,
+            base: None,
             sync: false,
             pwd: None,
             active: false,
@@ -729,6 +731,7 @@ impl QueryParams {
                     "line" => params.line = val.parse().ok(),
                     "home-project" => params.home_project = Some(val.to_string()),
                     "branch" => params.branch = Some(val.to_string()),
+                    "base" => params.base = Some(val.to_string()),
                     "sync" => params.sync = val == "true" || val == "1",
                     "pwd" => params.pwd = Some(val.to_string()),
                     "active" => params.active = val == "true" || val == "1",

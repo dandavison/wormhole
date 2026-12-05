@@ -175,51 +175,99 @@ fn parse_worktree_list(output: &str) -> Vec<Worktree> {
     worktrees
 }
 
+#[cfg(test)]
 pub fn create_worktree(
     repo_path: &Path,
     worktree_path: &Path,
     branch_name: &str,
 ) -> Result<(), String> {
+    create_worktree_from(repo_path, worktree_path, branch_name, None)
+}
+
+pub fn create_worktree_from(
+    repo_path: &Path,
+    worktree_path: &Path,
+    branch_name: &str,
+    base: Option<&str>,
+) -> Result<(), String> {
     prepare_worktree_dir(worktree_path)?;
 
-    if !branch_exists(repo_path, branch_name) {
-        fetch_branch(repo_path, branch_name);
-    }
-    let remote_start_point = remote_with_branch(repo_path, branch_name)
-        .map(|remote| format!("{}/{}", remote, branch_name));
-
-    let args = if branch_exists(repo_path, branch_name) {
-        if let Some(existing_path) = branch_checked_out_at(repo_path, branch_name) {
-            vacate_branch(&existing_path, branch_name)?;
+    let args = if let Some(base_ref) = base {
+        if branch_exists(repo_path, branch_name) {
+            return Err(format!(
+                "Branch '{}' already exists (cannot apply --base '{}')",
+                branch_name, base_ref
+            ));
         }
         vec![
             "worktree",
             "add",
-            worktree_path.to_str().unwrap(),
+            "-b",
             branch_name,
+            worktree_path.to_str().unwrap(),
+            base_ref,
         ]
-    } else if let Some(start_point) = remote_start_point.as_deref() {
-        vec![
+    } else {
+        if !branch_exists(repo_path, branch_name) {
+            fetch_branch(repo_path, branch_name);
+        }
+        let remote_start_point = remote_with_branch(repo_path, branch_name)
+            .map(|remote| format!("{}/{}", remote, branch_name));
+
+        if branch_exists(repo_path, branch_name) {
+            if let Some(existing_path) = branch_checked_out_at(repo_path, branch_name) {
+                vacate_branch(&existing_path, branch_name)?;
+            }
+            vec![
+                "worktree",
+                "add",
+                worktree_path.to_str().unwrap(),
+                branch_name,
+            ]
+        } else if let Some(start_point) = remote_start_point {
+            return add_worktree(repo_path, worktree_path, branch_name, &start_point);
+        } else {
+            vec![
+                "worktree",
+                "add",
+                "-b",
+                branch_name,
+                worktree_path.to_str().unwrap(),
+                "HEAD",
+            ]
+        }
+    };
+
+    let output = Command::new("git")
+        .args(&args)
+        .current_dir(repo_path)
+        .output()
+        .map_err(|e| format!("Failed to run git worktree: {}", e))?;
+
+    if output.status.success() {
+        ensure_upstream_tracking(worktree_path, branch_name, true);
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        Err(format!("git worktree add failed: {}", stderr.trim()))
+    }
+}
+
+fn add_worktree(
+    repo_path: &Path,
+    worktree_path: &Path,
+    branch_name: &str,
+    start_point: &str,
+) -> Result<(), String> {
+    let output = Command::new("git")
+        .args([
             "worktree",
             "add",
             "-b",
             branch_name,
             worktree_path.to_str().unwrap(),
             start_point,
-        ]
-    } else {
-        vec![
-            "worktree",
-            "add",
-            "-b",
-            branch_name,
-            worktree_path.to_str().unwrap(),
-            "HEAD",
-        ]
-    };
-
-    let output = Command::new("git")
-        .args(&args)
+        ])
         .current_dir(repo_path)
         .output()
         .map_err(|e| format!("Failed to run git worktree: {}", e))?;
@@ -1255,6 +1303,56 @@ detached
             worktree_project_branch(&path("a--b"), "other", Vec::new),
             Some("a/b".to_string())
         );
+    }
+
+    #[test]
+    fn test_create_worktree_from_base_ref() {
+        use std::fs;
+
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+
+        let git = |dir: &Path, args: &[&str]| {
+            let out = Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+
+        git(&repo, &["init"]);
+        git(&repo, &["commit", "--allow-empty", "-m", "initial"]);
+        let main_head = git(&repo, &["rev-parse", "HEAD"]);
+
+        // Create a separate branch `parent-b` with its own commit, then switch back to main
+        git(&repo, &["checkout", "-b", "parent-b"]);
+        git(&repo, &["commit", "--allow-empty", "-m", "on parent-b"]);
+        let parent_b_sha = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["checkout", "-"]);
+        assert_eq!(git(&repo, &["rev-parse", "HEAD"]), main_head);
+
+        // Create worktree branched from `parent-b`
+        let worktree_path = repo.join("worktrees/parent-b__child");
+        create_worktree_from(&repo, &worktree_path, "parent-b__child", Some("parent-b")).unwrap();
+        assert_eq!(git(&worktree_path, &["rev-parse", "HEAD"]), parent_b_sha);
+
+        // Reject --base if target branch already exists
+        let wt2 = repo.join("worktrees/parent-b__child-dup");
+        let err = create_worktree_from(&repo, &wt2, "parent-b__child", Some("parent-b")).unwrap_err();
+        assert!(err.contains("already exists"), "unexpected error: {err}");
+
+        // Reject --base if base ref does not exist
+        let wt3 = repo.join("worktrees/missing-base");
+        let err = create_worktree_from(&repo, &wt3, "new-branch", Some("no-such-ref")).unwrap_err();
+        assert!(err.contains("git worktree add failed"), "unexpected error: {err}");
     }
 
     #[test]

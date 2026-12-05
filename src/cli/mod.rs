@@ -222,6 +222,9 @@ pub enum ProjectCommand {
         /// Home project for a worktree created from a PR/issue/JIRA reference (or :branch)
         #[arg(short = 'p', long, add = ArgValueCompleter::new(complete_projects))]
         home_project: Option<String>,
+        /// Base git ref (branch, tag, or commit) to branch from when creating a new branch
+        #[arg(short = 'b', long, value_name = "REF")]
+        base: Option<String>,
         /// Show what would be created without creating it
         #[arg(long)]
         dry_run: bool,
@@ -702,9 +705,10 @@ pub fn run(command: Command) -> Result<(), String> {
             ProjectCommand::Create {
                 target,
                 home_project,
+                base,
                 dry_run,
                 output,
-            } => task::project_create(&client, &target, home_project, dry_run, &output),
+            } => task::project_create(&client, &target, home_project, base, dry_run, &output),
             ProjectCommand::CreateFromSprint => task::task_create_from_sprint(&client),
             ProjectCommand::CreateFromReviewRequests { dry_run } => {
                 task::task_create_from_review_requests(&client, dry_run)

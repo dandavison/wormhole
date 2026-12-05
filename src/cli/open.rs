@@ -27,6 +27,7 @@ pub(super) fn run(
             target,
             &task::CreateOptions {
                 home_project,
+                base: None,
                 dry_run,
                 interactive: true,
                 quiet_stdout: false,

@@ -58,20 +58,40 @@ pub fn tasks_for_branch(branch: &str) -> Vec<ProjectKey> {
 
 /// Create a task. The branch name is the task identity.
 pub fn create_task(repo: &str, branch: &str) -> Result<Project, String> {
-    create_task_inner(repo, branch, false)
+    create_task_inner(repo, branch, false, None)
+}
+
+/// Create a task branching from `base` (when `base` is `Some`).
+pub fn create_task_with_base(
+    repo: &str,
+    branch: &str,
+    base: Option<&str>,
+) -> Result<Project, String> {
+    create_task_inner(repo, branch, false, base)
 }
 
 /// Create a task whose worktree starts with detached HEAD; the caller must
 /// check out `branch` itself. Used by the PR flow, where `gh pr checkout`
 /// creates the branch with the correct upstream (fork-aware).
 pub fn create_task_detached(repo: &str, branch: &str) -> Result<Project, String> {
-    create_task_inner(repo, branch, true)
+    create_task_inner(repo, branch, true, None)
 }
 
-fn create_task_inner(repo: &str, branch: &str, detached: bool) -> Result<Project, String> {
+fn create_task_inner(
+    repo: &str,
+    branch: &str,
+    detached: bool,
+    base: Option<&str>,
+) -> Result<Project, String> {
     let worktree_path = git::task_worktree_path(config::worktree_dir(), repo, branch);
 
     if let Some(task) = get_task_by_branch(repo, branch) {
+        if let Some(base_ref) = base {
+            return Err(format!(
+                "Task '{}:{}' already exists (cannot apply --base '{}')",
+                repo, branch, base_ref
+            ));
+        }
         let checked_out_elsewhere = task.branch.as_ref().is_some_and(|b| b.as_str() != branch);
         if checked_out_elsewhere || worktree_path.join(".git").exists() {
             // A branch checked out in an existing task's worktree belongs to
@@ -91,7 +111,7 @@ fn create_task_inner(repo: &str, branch: &str, detached: bool) -> Result<Project
         if detached {
             git::create_worktree_detached(&repo_path, &worktree_path, branch)?;
         } else {
-            git::create_worktree(&repo_path, &worktree_path, branch)?;
+            git::create_worktree_from(&repo_path, &worktree_path, branch, base)?;
         }
         setup_task_worktree(&worktree_path, &repo_path, repo, branch)?;
     }

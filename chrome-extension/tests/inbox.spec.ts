@@ -115,3 +115,75 @@ test.describe('GitHub PR inbox', () => {
     expect(terminalRunUrl!.searchParams.get('reuse')).toBe('delta');
   });
 });
+
+// One PR row copied from github.com/dandavison/delta/pulls (repo pulls list).
+const REPO_PULLS_ROW = `
+<li class="listItem__X41oTe listItem__97ykKy">
+  <div class="container__mDVuhO" data-listview-item-title-container="true">
+    <h3 class="heading__fzQskI">
+      <a class="anchor__PSAOdR inline__z8HXmA titleLink__-u2mid inlineCodeTitle__kWY7pC"
+         href="https://github.com/dandavison/delta/pull/2403"
+         data-testid="listitem-title-link">
+        <span><span class="prc-Text-Text-9mHv3" data-component="Text">Reuse the raw line buffer when ingesting UTF-8</span></span>
+      </a>
+    </h3>
+    <span class="trailingBadgesSpacer__YtV8rh"></span>
+    <span class="trailingBadgesContainer__4AEjpg"></span>
+  </div>
+</li>`;
+
+const REPO_PULLS_HTML = `<!doctype html><html><head><title>Pull requests · dandavison/delta</title></head>
+<body><ul data-listview-component="items-list">${REPO_PULLS_ROW}</ul></body></html>`;
+
+test.describe('GitHub repo pulls list', () => {
+  test('each PR row on /:owner/:repo/pulls gets terminal and delta buttons', async ({ context }) => {
+    const page = await context.newPage();
+
+    let createRef: string | null = null;
+    let terminalRunUrl: URL | null = null;
+
+    await page.route('https://github.com/dandavison/delta/pulls', (route) =>
+      route.fulfill({ contentType: 'text/html', body: REPO_PULLS_HTML })
+    );
+
+    await page.route('http://localhost:7117/**', (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === '/project/describe') {
+        return route.fulfill({ contentType: 'application/json', body: '{}' });
+      }
+      if (url.pathname === '/terminal/focus') {
+        return route.fulfill({ contentType: 'application/json', body: '{}' });
+      }
+      if (url.pathname === '/project/create-from-github-ref') {
+        createRef = url.searchParams.get('ref');
+        return route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({ created: 'delta:utf8-buffer (created)' }),
+        });
+      }
+      if (url.pathname === '/terminal/run' && route.request().method() === 'POST') {
+        terminalRunUrl = url;
+        return route.fulfill({ contentType: 'application/json', body: '{}' });
+      }
+      return route.fulfill({ status: 404, body: '' });
+    });
+
+    await page.goto('https://github.com/dandavison/delta/pulls');
+
+    const buttons = page.locator('.wormhole-buttons');
+    await expect(buttons).toBeVisible({ timeout: 10000 });
+    await expect(buttons.locator('.wormhole-btn-terminal img')).toBeVisible();
+    const deltaBtn = buttons.locator('.wormhole-btn-delta');
+    await expect(deltaBtn.locator('svg')).toBeVisible();
+
+    await deltaBtn.click();
+
+    await expect
+      .poll(() => createRef, { timeout: 5000 })
+      .toBe('https://github.com/dandavison/delta/pull/2403');
+    await expect.poll(() => terminalRunUrl, { timeout: 5000 }).not.toBeNull();
+    expect(terminalRunUrl!.searchParams.get('project')).toBe('delta:utf8-buffer');
+    expect(terminalRunUrl!.searchParams.get('cmd')).toBe('delta tui -k RR');
+    expect(terminalRunUrl!.searchParams.get('reuse')).toBe('delta');
+  });
+});

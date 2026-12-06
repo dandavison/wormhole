@@ -92,16 +92,21 @@ pub fn list_worktrees() -> Response<Body> {
     let mut output: Vec<serde_json::Value> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-    for project in projects::lock().all() {
-        let key = project.store_key().to_string();
-        seen.insert(key.clone());
-        output.push(serde_json::json!({
-            "project_key": key,
-            "repo": project.repo_name.as_str(),
-            "branch": project.branch.as_ref().map(|b| b.as_str()),
-            "working_tree": project.working_tree(),
-            "repo_path": project.repo_path,
-        }));
+    {
+        let store = projects::lock();
+        for project in store.all() {
+            let store_key = project.store_key();
+            let key = store_key.to_string();
+            seen.insert(key.clone());
+            output.push(serde_json::json!({
+                "project_key": key,
+                "repo": project.repo_name.as_str(),
+                "branch": project.branch.as_ref().map(|b| b.as_str()),
+                "working_tree": project.working_tree(),
+                "repo_path": project.repo_path,
+                "visited_at": store.visited_at(&store_key),
+            }));
+        }
     }
 
     for (name, path) in config::available_projects() {
@@ -114,6 +119,7 @@ pub fn list_worktrees() -> Response<Body> {
             "branch": serde_json::Value::Null,
             "working_tree": path,
             "repo_path": path,
+            "visited_at": serde_json::Value::Null,
         }));
     }
 

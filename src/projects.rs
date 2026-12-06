@@ -70,6 +70,10 @@ impl<'a> Projects<'a> {
         self.0.ring.iter().cloned().collect()
     }
 
+    pub fn visited_at(&self, key: &ProjectKey) -> Option<u64> {
+        self.0.ring.visited_at(key)
+    }
+
     pub fn previous(&self) -> Option<Project> {
         self.0.ring.get(1).and_then(|k| self.0.all.get(k)).cloned()
     }

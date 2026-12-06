@@ -8,8 +8,9 @@
 //! The recency order is most-recently-used, for pickers: index 1 is always the
 //! project left, however it was left.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Deref;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::project::ProjectKey;
 
@@ -17,6 +18,7 @@ use crate::project::ProjectKey;
 pub struct Ring {
     keys: VecDeque<ProjectKey>,
     recent: VecDeque<ProjectKey>,
+    visited_at: HashMap<ProjectKey, u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -54,9 +56,14 @@ impl Ring {
         self.recent.iter()
     }
 
+    pub fn visited_at(&self, key: &ProjectKey) -> Option<u64> {
+        self.visited_at.get(key).copied()
+    }
+
     pub fn push_front(&mut self, key: ProjectKey) {
         self.keys.push_front(key.clone());
-        self.recent.push_front(key);
+        self.recent.push_front(key.clone());
+        self.record_visit(&key);
     }
 
     pub fn push_back(&mut self, key: ProjectKey) {
@@ -67,11 +74,21 @@ impl Ring {
     pub fn retain(&mut self, f: impl Fn(&ProjectKey) -> bool) {
         self.keys.retain(&f);
         self.recent.retain(&f);
+        self.visited_at.retain(|k, _| f(k));
     }
 
     fn make_most_recent(&mut self, key: &ProjectKey) {
         self.recent.retain(|k| k != key);
         self.recent.push_front(key.clone());
+        self.record_visit(key);
+    }
+
+    fn record_visit(&mut self, key: &ProjectKey) {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        self.visited_at.insert(key.clone(), now);
     }
 }
 
@@ -173,5 +190,25 @@ mod tests {
         r.retain(|k| *k != key('c'));
         assert_eq!(order(&r), "bda");
         assert_eq!(recency(&r), "bad");
+    }
+
+    #[test]
+    fn visited_at_tracks_switches_steps_and_front_inserts() {
+        let mut r = ring("abc");
+        assert_eq!(r.visited_at(&key('a')), None);
+        assert_eq!(r.visited_at(&key('b')), None);
+
+        r.bring_to_front(&key('c'));
+        assert!(r.visited_at(&key('c')).is_some());
+        assert_eq!(r.visited_at(&key('a')), None);
+
+        step(&mut r, Direction::Previous);
+        assert!(r.visited_at(&key('a')).is_some());
+
+        r.push_front(key('d'));
+        assert!(r.visited_at(&key('d')).is_some());
+
+        r.retain(|k| *k != key('c'));
+        assert_eq!(r.visited_at(&key('c')), None);
     }
 }

@@ -1547,6 +1547,77 @@ fn test_terminal_run_defaults_cwd_to_working_tree_with_cors() {
     );
 }
 
+#[test]
+fn test_terminal_run_reuses_existing_pane_running_command() {
+    let test = harness::WormholeTest::new(18931);
+
+    let proj = format!("{}terminal-run-reuse", TEST_PREFIX);
+    let dir = format!("/tmp/{}", proj);
+    init_git_repo(&dir);
+    test.create_project(&dir, &proj);
+
+    let cmd = "printf REUSE_OK\\\\n; sleep 300";
+    let query = format!(
+        "project={}&cmd={}&reuse=sleep",
+        proj,
+        urlencode(cmd)
+    );
+    test.http_post(&format!("/terminal/run?{}", query)).unwrap();
+
+    assert!(
+        test.wait_until(|| test.pane_showing("REUSE_OK").is_some(), 10),
+        "expected REUSE_OK on screen in {}",
+        test.pane_listing()
+    );
+    let pane = test.pane_showing("REUSE_OK").unwrap();
+    let panes = test.pane_count();
+
+    // Calling /terminal/run again with reuse=sleep focuses the existing pane
+    // rather than splitting a second one.
+    test.http_post(&format!("/terminal/run?{}", query)).unwrap();
+    assert!(
+        test.wait_until(|| test.focused_pane() == pane, 10),
+        "expected existing pane {} to be focused in {}",
+        pane,
+        test.pane_listing()
+    );
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(
+        test.pane_count(),
+        panes,
+        "reuse=sleep should not open a second pane: {}",
+        test.pane_listing()
+    );
+}
+
+#[test]
+fn test_terminal_focus_returns_cors_ok() {
+    let test = harness::WormholeTest::new(18932);
+    let output = Command::new("curl")
+        .args([
+            "-s",
+            "-i",
+            "-X",
+            "POST",
+            "http://127.0.0.1:18932/terminal/focus?message=Opening%20PR",
+        ])
+        .output()
+        .unwrap();
+    let response = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        response.starts_with("HTTP/1.1 200 "),
+        "expected 200 OK from /terminal/focus, got:\n{}",
+        response
+    );
+    assert!(
+        response
+            .to_lowercase()
+            .contains("access-control-allow-origin: *"),
+        "expected CORS header on /terminal/focus, got:\n{}",
+        response
+    );
+}
+
 fn urlencode(value: &str) -> String {
     value
         .bytes()

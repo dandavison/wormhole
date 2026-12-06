@@ -150,6 +150,57 @@ test.describe('new PR UI', () => {
     await expect.poll(() => terminalRunUrl, { timeout: 5000 }).not.toBeNull();
     expect(terminalRunUrl!.searchParams.get('project')).toBe('temporal:fredtzeng/saa-req-id-op');
     expect(terminalRunUrl!.searchParams.get('cmd')).toBe('delta tui -k RR');
+    expect(terminalRunUrl!.searchParams.get('reuse')).toBe('delta');
+  });
+
+  test('delta button shows a spinner while working and focuses tmux early when creating a task', async ({ context }) => {
+    const page = await context.newPage();
+    let focusUrl: URL | null = null;
+    let releaseCreate!: () => void;
+    const createGate = new Promise<void>((resolve) => { releaseCreate = resolve; });
+
+    await page.route('https://github.com/temporalio/temporal/pull/11350', (r) =>
+      r.fulfill({ contentType: 'text/html', body: PAGE })
+    );
+    await page.route('http://localhost:7117/**', async (r) => {
+      const url = new URL(r.request().url());
+      if (url.pathname === '/project/describe') {
+        return r.fulfill({ contentType: 'application/json', body: '{}' });
+      }
+      if (url.pathname === '/terminal/focus' && r.request().method() === 'POST') {
+        focusUrl = url;
+        return r.fulfill({ contentType: 'application/json', body: '{}' });
+      }
+      if (url.pathname === '/project/create-from-github-ref') {
+        await createGate;
+        return r.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({ created: 'temporal:pr-branch (created)' }),
+        });
+      }
+      if (url.pathname === '/terminal/run' && r.request().method() === 'POST') {
+        return r.fulfill({ contentType: 'application/json', body: '{}' });
+      }
+      return r.fulfill({ status: 404, body: '' });
+    });
+
+    await page.goto('https://github.com/temporalio/temporal/pull/11350');
+
+    const deltaBtn = page.locator('.wormhole-buttons .wormhole-btn-delta');
+    await expect(deltaBtn).toBeVisible({ timeout: 10000 });
+
+    await deltaBtn.click();
+
+    // Spinner is active and tmux is focused while create-from-github-ref is still in flight.
+    await expect(deltaBtn).toHaveClass(/wormhole-btn-loading/);
+    await expect(deltaBtn).toBeDisabled();
+    await expect.poll(() => focusUrl, { timeout: 5000 }).not.toBeNull();
+    expect(focusUrl!.searchParams.get('message')).toContain('11350');
+
+    releaseCreate();
+
+    await expect(deltaBtn).not.toHaveClass(/wormhole-btn-loading/, { timeout: 5000 });
+    await expect(deltaBtn).toBeEnabled();
   });
 
   test('delta button does not appear on non-PR repo pages', async ({ context }) => {

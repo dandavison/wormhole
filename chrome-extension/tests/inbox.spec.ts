@@ -112,5 +112,6 @@ test.describe('GitHub PR inbox', () => {
     await expect.poll(() => terminalRunUrl, { timeout: 5000 }).not.toBeNull();
     expect(terminalRunUrl!.searchParams.get('project')).toBe('temporal:fix-standalone');
     expect(terminalRunUrl!.searchParams.get('cmd')).toBe('delta tui -k RR');
+    expect(terminalRunUrl!.searchParams.get('reuse')).toBe('delta');
   });
 });

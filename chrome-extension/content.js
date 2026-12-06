@@ -937,12 +937,14 @@ function shouldInject() {
     return false;
 }
 
-// -- GitHub PR inbox (/pulls) --
+// -- GitHub PR lists (/pulls and /:owner/:repo/pulls) --
 // Each PR row gets the same button bar as a PR page (createButtons), keyed on
 // the row's PR URL so the task is opened, or created on demand, on click.
 
 function isInboxPage() {
-    return isGitHubPage() && window.location.pathname.startsWith('/pulls');
+    if (!isGitHubPage()) return false;
+    const path = window.location.pathname;
+    return path.startsWith('/pulls') || /^\/[^/]+\/[^/]+\/pulls(?:\/|$)/.test(path);
 }
 
 const describeCache = new Map();
@@ -968,7 +970,9 @@ async function describeUrl(url) {
 
 function injectInboxButtons() {
     injectStyles();
-    const links = document.querySelectorAll('a[data-hovercard-type="pull_request"][href*="/pull/"]');
+    const links = document.querySelectorAll(
+        'a[data-hovercard-type="pull_request"][href*="/pull/"], a[data-testid="listitem-title-link"][href*="/pull/"]'
+    );
     for (const link of links) {
         const prUrl = link.href;
         if (!isPrUrl(prUrl)) continue;

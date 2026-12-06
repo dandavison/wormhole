@@ -82,6 +82,8 @@ pub struct QueryParams {
     pub cmd: Option<String>,
     pub pid: Option<u32>,
     pub cwd: Option<String>,
+    pub reuse: Option<String>,
+    pub message: Option<String>,
     /// `land-in=github-pr`: go to the file's line in the project's PR on GitHub rather than
     /// opening the file locally.
     pub github_pr: bool,
@@ -231,12 +233,26 @@ async fn route(
         "/terminal/pane-directories" => Response::new(Body::from(
             crate::tmux::visible_pane_directories().join("\n"),
         )),
+        "/terminal/focus" => cors_response(require_post(method, || {
+            let message = params.message.clone();
+            thread::spawn(move || {
+                crate::config::TERMINAL.focus();
+                if let Some(msg) = message {
+                    crate::tmux::display_message(&msg);
+                }
+            });
+            Response::builder()
+                .header("Content-Type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap()
+        })),
         "/terminal/run" => cors_response(require_post(method, || {
             run_in_terminal(
                 params.project.as_deref(),
                 params.cwd.as_deref(),
                 params.cmd.as_deref(),
                 params.pid,
+                params.reuse.as_deref(),
             )
         })),
         "/conversations/sync" => require_post(method, || {
@@ -574,6 +590,7 @@ fn run_in_terminal(
     cwd: Option<&str>,
     cmd: Option<&str>,
     pid: Option<u32>,
+    reuse: Option<&str>,
 ) -> Response<Body> {
     let (Some(project_key), Some(cmd)) = (project_key, cmd) else {
         return Response::builder()
@@ -582,12 +599,25 @@ fn run_in_terminal(
             .unwrap();
     };
 
-    let (pk, dir, command) = (
+    let (pk, dir, command, reuse_cmd) = (
         project_key.to_string(),
         cwd.map(|s| s.to_string()),
         cmd.to_string(),
+        reuse.map(|s| s.to_string()),
     );
     thread::spawn(move || {
+        if let Some(ref reuse_cmd) = reuse_cmd {
+            let existing = {
+                let store = projects::lock();
+                store.by_key(&crate::project::ProjectKey::parse(&pk))
+            };
+            if let Some(project) = existing {
+                if crate::tmux::focus_pane_running(&project, reuse_cmd) {
+                    crate::config::TERMINAL.focus();
+                    return;
+                }
+            }
+        }
         if let Err(e) = project::open_project(&pk, Some(LandIn::TerminalOnly)) {
             ps!("terminal/run: {}", e);
             return;
@@ -725,6 +755,8 @@ impl QueryParams {
             cmd: None,
             pid: None,
             cwd: None,
+            reuse: None,
+            message: None,
             github_pr: false,
         };
         if let Some(query) = query {
@@ -761,6 +793,8 @@ impl QueryParams {
                     "cmd" => params.cmd = Some(val.to_string()),
                     "pid" => params.pid = val.parse().ok(),
                     "cwd" => params.cwd = Some(val.to_string()),
+                    "reuse" => params.reuse = Some(val.to_string()),
+                    "message" => params.message = Some(val.to_string()),
                     "role" => params.role = Some(val.to_string()),
                     "wait" => params.wait = val.parse().ok(),
                     "since" => params.since = Some(val.to_string()),

@@ -1556,7 +1556,7 @@ fn test_terminal_run_reuses_existing_pane_running_command() {
     init_git_repo(&dir);
     test.create_project(&dir, &proj);
 
-    let cmd = "printf REUSE_OK\\\\n; sleep 300";
+    let cmd = "printf '%s_%s\\n' REUSE OK; /bin/sleep 300";
     let query = format!(
         "project={}&cmd={}&reuse=sleep",
         proj,
@@ -1572,8 +1572,22 @@ fn test_terminal_run_reuses_existing_pane_running_command() {
     let pane = test.pane_showing("REUSE_OK").unwrap();
     let panes = test.pane_count();
 
+    // Switch focus away from the sleep pane so we verify reuse focuses it back.
+    test.http_post(&format!(
+        "/terminal/run?project={}&cmd={}",
+        proj,
+        urlencode("true")
+    ))
+    .unwrap();
+    assert!(
+        test.wait_until(|| test.pane_count() == panes + 1 && test.focused_pane() != pane, 10),
+        "expected focus to move to another pane in {}",
+        test.pane_listing()
+    );
+    let panes_before_reuse = test.pane_count();
+
     // Calling /terminal/run again with reuse=sleep focuses the existing pane
-    // rather than splitting a second one.
+    // rather than splitting another one.
     test.http_post(&format!("/terminal/run?{}", query)).unwrap();
     assert!(
         test.wait_until(|| test.focused_pane() == pane, 10),
@@ -1584,7 +1598,7 @@ fn test_terminal_run_reuses_existing_pane_running_command() {
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert_eq!(
         test.pane_count(),
-        panes,
+        panes_before_reuse,
         "reuse=sleep should not open a second pane: {}",
         test.pane_listing()
     );
@@ -1592,7 +1606,7 @@ fn test_terminal_run_reuses_existing_pane_running_command() {
 
 #[test]
 fn test_terminal_focus_returns_cors_ok() {
-    let test = harness::WormholeTest::new(18932);
+    let _test = harness::WormholeTest::new(18932);
     let output = Command::new("curl")
         .args([
             "-s",

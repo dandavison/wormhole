@@ -41,6 +41,7 @@ async function getDescribe() {
         if (resp.ok) {
             cachedDescribe = await resp.json();
             cachedUrl = window.location.href;
+            describeCache.set(window.location.href, cachedDescribe);
             return cachedDescribe;
         }
     } catch (err) {
@@ -575,38 +576,62 @@ async function switchByName(name, landIn) {
     if (!resp.ok) console.warn('[Wormhole] switch failed:', await resp.text());
 }
 
+function prLabel(url) {
+    const m = url && url.match(/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/);
+    return m ? `${m[1]}#${m[2]}` : 'PR';
+}
+
+function setButtonLoading(btn, loading) {
+    if (!btn) return;
+    btn.classList.toggle('wormhole-btn-loading', loading);
+    btn.disabled = loading;
+}
+
+function focusTerminalEarly(message) {
+    fetch(`${WORMHOLE_BASE}/terminal/focus?message=${encodeURIComponent(message)}`, {
+        method: 'POST',
+    }).catch(() => {});
+}
+
 // Open a task in terminal/editor: fast path when it exists, create-then-open otherwise.
 async function openTarget(ref, info, landIn, btn) {
-    if (btn) { btn.style.opacity = '0.5'; btn.disabled = true; }
+    setButtonLoading(btn, true);
     try {
+        if (!info?.name && landIn === 'terminal-only' && isPrUrl(ref)) {
+            focusTerminalEarly(`Opening ${prLabel(ref)}...`);
+        }
         const name = await resolveTaskName(ref, info);
         if (name) await switchByName(name, landIn);
         else console.warn('[Wormhole] nothing to open (no task or PR ref)');
     } catch (err) {
         console.warn('[Wormhole] openTarget error:', err.message);
     } finally {
-        if (btn) { btn.style.opacity = ''; btn.disabled = false; }
+        setButtonLoading(btn, false);
     }
 }
 
-// Open a PR in delta: resolve or create the task, then run `delta tui -k RR` in its terminal.
+// Open a PR in delta: resolve or create the task, then run `delta tui -k RR` in its terminal
+// (reusing an existing delta pane for that worktree if one is already open).
 async function openInDelta(ref, info, btn) {
-    if (btn) { btn.style.opacity = '0.5'; btn.disabled = true; }
+    setButtonLoading(btn, true);
     try {
+        if (!info?.name) {
+            focusTerminalEarly(`Opening ${prLabel(ref)} in delta...`);
+        }
         const name = await resolveTaskName(ref, info);
         if (!name) {
             console.warn('[Wormhole] nothing to open in delta (no task or PR ref)');
             return;
         }
         const resp = await fetch(
-            `${WORMHOLE_BASE}/terminal/run?project=${encodeURIComponent(name)}&cmd=${encodeURIComponent('delta tui -k RR')}`,
+            `${WORMHOLE_BASE}/terminal/run?project=${encodeURIComponent(name)}&cmd=${encodeURIComponent('delta tui -k RR')}&reuse=delta`,
             { method: 'POST' }
         );
         if (!resp.ok) console.warn('[Wormhole] terminal/run failed:', await resp.text());
     } catch (err) {
         console.warn('[Wormhole] openInDelta error:', err.message);
     } finally {
-        if (btn) { btn.style.opacity = ''; btn.disabled = false; }
+        setButtonLoading(btn, false);
     }
 }
 
@@ -671,6 +696,29 @@ function injectStyles() {
         .wormhole-btn-delta,
         .wormhole-btn-delta:hover {
             color: var(--fgColor-default, #24292f);
+        }
+        .wormhole-btn-loading {
+            position: relative;
+            color: var(--fgColor-default, #24292f);
+            opacity: 0.85 !important;
+        }
+        .wormhole-btn-loading > * {
+            visibility: hidden;
+        }
+        .wormhole-btn-loading::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            margin: auto;
+            width: 14px;
+            height: 14px;
+            border: 2px solid currentColor;
+            border-top-color: transparent;
+            border-radius: 50%;
+            animation: wormhole-spin 0.7s linear infinite;
+        }
+        @keyframes wormhole-spin {
+            to { transform: rotate(360deg); }
         }
         .wormhole-btn-vscode.active {
             opacity: 1;

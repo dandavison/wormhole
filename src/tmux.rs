@@ -262,6 +262,57 @@ fn split_pane(window_id: &str, cwd: &str) -> Option<String> {
     (!pane_id.is_empty()).then(|| pane_id.to_string())
 }
 
+/// Focus a pane already running `cmd` for `project`, returning false if none exists.
+///
+/// Prefers a pane in `project`'s own window, falling back to any pane whose
+/// working directory is inside `project`'s working tree.
+pub fn focus_pane_running(project: &Project, cmd: &str) -> bool {
+    let store_key = project.store_key().to_string();
+    let working_tree =
+        std::fs::canonicalize(project.working_tree()).unwrap_or_else(|_| project.working_tree());
+    let fmt = "#{pane_id}\t#{window_id}\t#{window_name}\t#{pane_current_command}\t#{pane_current_path}";
+    let mut fallback: Option<(String, String)> = None;
+    for line in tmux(["list-panes", "-a", "-F", fmt]).lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.len() < 5 {
+            continue;
+        }
+        let (pane_id, window_id, window_name, current_cmd, current_path) =
+            (fields[0], fields[1], fields[2], fields[3], fields[4]);
+        if current_cmd != cmd {
+            continue;
+        }
+        if window_name == store_key {
+            tmux(["select-window", "-t", window_id]);
+            tmux(["select-pane", "-t", pane_id]);
+            return true;
+        }
+        if fallback.is_none() && !current_path.is_empty() {
+            let pane_dir = std::fs::canonicalize(current_path)
+                .unwrap_or_else(|_| std::path::PathBuf::from(current_path));
+            if pane_dir.starts_with(&working_tree) {
+                fallback = Some((pane_id.to_string(), window_id.to_string()));
+            }
+        }
+    }
+    if let Some((pane_id, window_id)) = fallback {
+        tmux(["select-window", "-t", &window_id]);
+        tmux(["select-pane", "-t", &pane_id]);
+        return true;
+    }
+    false
+}
+
+/// Show a transient status-bar message in tmux if a client is attached.
+pub fn display_message(message: &str) {
+    let _ = tmux_result(vec![
+        "display-message".to_string(),
+        "-d".to_string(),
+        "15000".to_string(),
+        message.to_string(),
+    ]);
+}
+
 /// Focus the pane a process is running in. Returns false when it is not in one.
 ///
 /// A session started by hand lives in a pane wormhole never tagged, so looking

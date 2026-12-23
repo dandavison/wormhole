@@ -376,6 +376,13 @@ pub enum Command {
         /// pycharm, pycharm-ce, none). Omit to show the current editor.
         name: Option<String>,
     },
+
+    /// Show or switch the active terminal (global, in-memory)
+    Terminal {
+        /// Terminal to switch to (tmux, rex, wezterm, or toggle). Omit to show
+        /// the current terminal.
+        name: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -934,6 +941,30 @@ pub fn run(command: Command) -> Result<(), String> {
                 None => client.get("/editor")?,
             };
             println!("{}", response.trim());
+            Ok(())
+        }
+
+        Command::Terminal { name } => {
+            match name.as_deref() {
+                None => {
+                    let response = client.get("/terminal")?;
+                    println!("{}", response.trim());
+                }
+                Some("toggle") => {
+                    let response = client.post("/terminal/toggle")?;
+                    if let Ok(json) = serde_json::from_str::<serde_json::Value>(&response) {
+                        if let Some(t) = json.get("terminal").and_then(|v| v.as_str()) {
+                            println!("{t}");
+                            return Ok(());
+                        }
+                    }
+                    println!("{}", response.trim());
+                }
+                Some(name) => {
+                    let response = client.post(&format!("/terminal/set/{}", name))?;
+                    println!("{}", response.trim());
+                }
+            }
             Ok(())
         }
     }

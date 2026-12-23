@@ -221,15 +221,7 @@ async fn route(
         "/terminal" => Response::new(Body::from(crate::config::terminal().name())),
         "/terminal/toggle" => cors_response(require_post(method, || {
             let next = crate::config::toggle_terminal();
-            if matches!(next, crate::terminal::Terminal::Alacritty { tmux: true }) {
-                if let Some(active) = crate::tmux::active_window_name() {
-                    let key = crate::project::ProjectKey::parse(&active);
-                    let mut store = projects::lock();
-                    if store.by_key(&key).is_some() {
-                        store.apply(Mutation::Insert, &key);
-                    }
-                }
-            }
+            sync_ring_after_terminal_switch(next);
             Response::builder()
                 .header("Content-Type", "application/json")
                 .body(Body::from(
@@ -368,6 +360,9 @@ async fn route_with_params(
     if let Some(name) = path.strip_prefix("/editor/set/") {
         return require_post(method, || set_editor(name));
     }
+    if let Some(name) = path.strip_prefix("/terminal/set/") {
+        return cors_response(require_post(method, || set_terminal_handler(name)));
+    }
     if let Some(asset_path) = path.strip_prefix("/asset/") {
         return handlers::serve_asset(asset_path);
     }
@@ -488,6 +483,32 @@ fn set_editor(name: &str) -> Response<Body> {
         Option::None => Response::builder()
             .status(StatusCode::BAD_REQUEST)
             .body(Body::from(format!("Unknown editor: {name}")))
+            .unwrap(),
+    }
+}
+
+fn sync_ring_after_terminal_switch(next: crate::terminal::Terminal) {
+    if matches!(next, crate::terminal::Terminal::Alacritty { tmux: true }) {
+        if let Some(active) = crate::tmux::active_window_name() {
+            let key = crate::project::ProjectKey::parse(&active);
+            let mut store = projects::lock();
+            if store.by_key(&key).is_some() {
+                store.apply(Mutation::Insert, &key);
+            }
+        }
+    }
+}
+
+fn set_terminal_handler(name: &str) -> Response<Body> {
+    match crate::terminal::Terminal::from_name(name) {
+        Ok(terminal) => {
+            crate::config::set_terminal(terminal);
+            sync_ring_after_terminal_switch(terminal);
+            Response::new(Body::from(terminal.name()))
+        }
+        Err(msg) => Response::builder()
+            .status(StatusCode::BAD_REQUEST)
+            .body(Body::from(msg))
             .unwrap(),
     }
 }

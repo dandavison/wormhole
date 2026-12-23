@@ -73,6 +73,10 @@ pub fn terminal() -> Terminal {
     *terminal_cell().read().unwrap()
 }
 
+pub fn set_terminal(terminal: Terminal) {
+    *terminal_cell().write().unwrap() = terminal;
+}
+
 pub fn toggle_terminal() -> Terminal {
     let mut guard = terminal_cell().write().unwrap();
     let next = guard.toggled();

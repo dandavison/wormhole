@@ -119,6 +119,14 @@ impl Terminal {
             Rex => "Rex",
         }
     }
+
+    pub fn name(&self) -> &'static str {
+        todo!()
+    }
+
+    pub fn toggled(&self) -> Self {
+        todo!()
+    }
 }
 
 pub struct ShellEnvVars {
@@ -213,5 +221,19 @@ mod tests {
         );
         assert!(Terminal::from_name("unknown").is_err());
         assert_eq!(Terminal::Rex.application_name(), "Rex");
+    }
+
+    #[test]
+    fn test_terminal_name_and_toggle() {
+        assert_eq!(Terminal::Rex.name(), "rex");
+        assert_eq!(Terminal::Alacritty { tmux: true }.name(), "tmux");
+        assert_eq!(
+            Terminal::Alacritty { tmux: true }.toggled(),
+            Terminal::Rex
+        );
+        assert_eq!(
+            Terminal::Rex.toggled(),
+            Terminal::Alacritty { tmux: true }
+        );
     }
 }

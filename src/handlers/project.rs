@@ -19,7 +19,7 @@ use crate::{config, hammerspoon, projects, util::debug};
 /// If active=true, only returns projects with tmux windows
 pub fn list_projects(active_only: bool, tasks_only: bool, with_editor: bool) -> Response<Body> {
     let mut open_projects = if active_only {
-        let window_names = crate::tmux::window_names();
+        let window_names = config::terminal().window_names();
         projects::lock()
             .open()
             .into_iter()
@@ -157,7 +157,7 @@ pub fn debug_projects() -> Response<Body> {
 fn close_project(name: &str, remove: bool) -> Result<(), String> {
     let p =
         resolve(&projects::lock(), name).ok_or_else(|| format!("Project '{}' not found", name))?;
-    config::TERMINAL.close(&p);
+    config::terminal().close(&p);
     config::editor().close(&p);
     if remove && p.is_task() {
         crate::serve_web::manager().stop(&p.store_key().to_string());
@@ -234,7 +234,7 @@ fn rotate_past_current_if_closing(names: &[String]) -> Option<ProjectPath> {
     if !current.is_some_and(|key| closing.contains(&key)) {
         return None;
     }
-    let remaining: HashSet<String> = crate::tmux::window_names()
+    let remaining: HashSet<String> = config::terminal().window_names()
         .into_iter()
         .filter(|w| !closing.contains(w))
         .collect();
@@ -254,7 +254,7 @@ fn resolve(projects: &projects::Projects, name: &str) -> Option<Project> {
 fn close_all_projects(remove: bool) -> Result<(), String> {
     let keys: Vec<_> = {
         let projects = projects::lock();
-        let window_names = config::TERMINAL.window_names();
+        let window_names = config::terminal().window_names();
         projects
             .open()
             .into_iter()
@@ -306,7 +306,7 @@ pub fn pin_current() {
 pub fn neighbors(active: bool) -> Response<Body> {
     let projects = projects::lock();
     let ring: Vec<serde_json::Value> = if active {
-        let window_names = crate::tmux::window_names();
+        let window_names = config::terminal().window_names();
         projects
             .all()
             .into_iter()
@@ -341,7 +341,7 @@ pub fn shell_env(pwd: Option<&str>) -> Response<Body> {
 pub fn navigate(direction: Direction, params: &QueryParams) {
     let active_keys: Option<HashSet<String>> = params
         .active
-        .then(|| crate::tmux::window_names().into_iter().collect());
+        .then(|| config::terminal().window_names().into_iter().collect());
     let is_eligible = |key: &ProjectKey| {
         active_keys
             .as_ref()

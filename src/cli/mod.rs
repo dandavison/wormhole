@@ -487,30 +487,47 @@ pub fn run(command: Command) -> Result<(), String> {
                 unreachable!("StartForeground command should be handled in main")
             }
             ServerCommand::Start => {
-                let tmux_env = std::env::var("TMUX")
-                    .map_err(|_| "TMUX env var not set - run from within tmux")?;
-                let d = wormhole::daemon::daemon();
+                let port = crate::config::wormhole_port();
+                let d = wormhole::daemon::daemon_for_port(port);
                 let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                let mut owned_envs: Vec<(&str, String)> = Vec::new();
+                if matches!(
+                    crate::config::terminal(),
+                    crate::terminal::Terminal::Alacritty { tmux: true }
+                ) {
+                    let tmux_env = std::env::var("TMUX")
+                        .map_err(|_| "TMUX env var not set - run from within tmux")?;
+                    owned_envs.push(("WORMHOLE_TMUX", tmux_env));
+                }
+                for key in ["WORMHOLE_TERMINAL", "WORMHOLE_REX_BIN", "WORMHOLE_REX_SERVER"] {
+                    if let Ok(val) = std::env::var(key) {
+                        owned_envs.push((key, val));
+                    }
+                }
+                let env_refs: Vec<(&str, &str)> =
+                    owned_envs.iter().map(|(k, v)| (*k, v.as_str())).collect();
                 d.start(
                     exe.to_str().ok_or("invalid exe path")?,
+                    Some(port),
                     None,
-                    None,
-                    &[("WORMHOLE_TMUX", &tmux_env)],
+                    &env_refs,
                 )?;
-                println!("wormhole started");
+                println!("wormhole started (port {port})");
                 Ok(())
             }
             ServerCommand::Stop => {
-                wormhole::daemon::daemon().stop();
-                println!("wormhole stopped");
+                let port = crate::config::wormhole_port();
+                wormhole::daemon::daemon_for_port(port).stop();
+                println!("wormhole stopped (port {port})");
                 Ok(())
             }
             ServerCommand::Attach => {
-                let d = wormhole::daemon::daemon();
+                let port = crate::config::wormhole_port();
+                let d = wormhole::daemon::daemon_for_port(port);
                 if d.is_running() {
                     d.attach()
                 } else {
-                    Err("wormhole not running".to_string())
+                    Err(format!("wormhole not running (port {port})"))
                 }
             }
         },

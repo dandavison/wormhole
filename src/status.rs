@@ -55,7 +55,7 @@ pub struct ProjectInfo {
 }
 
 pub fn get_info(project: &Project) -> ProjectInfo {
-    let window_names = crate::config::TERMINAL.window_names();
+    let window_names = crate::config::terminal().window_names();
     ProjectInfo {
         name: project.repo_name.to_string(),
         path: project.working_tree(),

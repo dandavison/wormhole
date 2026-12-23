@@ -5,7 +5,7 @@ use crate::projects;
 pub fn dashboard() -> Response<Body> {
     use crate::project::Project;
 
-    let window_names = crate::tmux::window_names();
+    let window_names = crate::config::terminal().window_names();
     let (mut tasks, current_key): (Vec<Project>, Option<String>) = {
         let projects = projects::lock();
         let tasks = projects

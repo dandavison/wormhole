@@ -159,7 +159,7 @@ pub fn open_task(repo: &str, branch: &str, land_in: Option<LandIn>) -> Result<()
         let project = project.clone();
         let select = !matches!(land_in, Some(LandIn::Background));
         move || {
-            config::TERMINAL
+            config::terminal()
                 .open(&project, select)
                 .unwrap_or_else(|err| {
                     warn(&format!(
@@ -180,7 +180,7 @@ pub fn open_task(repo: &str, branch: &str, land_in: Option<LandIn>) -> Result<()
     match land_in {
         Some(LandIn::TerminalOnly) => {
             open_terminal();
-            config::TERMINAL.focus();
+            config::terminal().focus();
         }
         Some(LandIn::Background) => {
             open_terminal();

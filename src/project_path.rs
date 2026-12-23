@@ -56,7 +56,7 @@ impl ProjectPath {
         }
         let select = !matches!(land_in, Some(LandIn::Background));
         let open_terminal = move || {
-            config::TERMINAL
+            config::terminal()
                 .open(&project, select)
                 .unwrap_or_else(|err| {
                     warn(&format!(
@@ -69,7 +69,7 @@ impl ProjectPath {
         if skip_editor {
             open_terminal();
             if matches!(land_in, Some(LandIn::TerminalOnly)) {
-                config::TERMINAL.focus();
+                config::terminal().focus();
             }
             return;
         }

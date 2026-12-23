@@ -107,7 +107,7 @@ impl<'a> Projects<'a> {
 
     /// Most recently used first.
     pub fn open(&self) -> Vec<Project> {
-        let terminal_windows = config::TERMINAL.window_names();
+        let terminal_windows = config::terminal().window_names();
         self.0
             .ring
             .recent()
@@ -299,7 +299,7 @@ pub fn load() {
 
     // Load projects from terminal state into the ring
     let home_dir = dirs::home_dir();
-    for dir in config::TERMINAL.project_directories() {
+    for dir in config::terminal().project_directories() {
         let path = PathBuf::from(&dir);
         let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
         if Some(canonical.as_path()) == home_dir.as_deref() {

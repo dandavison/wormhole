@@ -54,7 +54,19 @@ impl CanonicalName {
     }
 }
 
-pub const TERMINAL: Terminal = Terminal::Alacritty { tmux: true };
+static TERMINAL_CELL: OnceLock<Terminal> = OnceLock::new();
+
+pub fn terminal() -> Terminal {
+    *TERMINAL_CELL.get_or_init(|| {
+        if let Ok(env_val) = std::env::var("WORMHOLE_TERMINAL") {
+            return Terminal::from_name(&env_val).unwrap_or_else(|e| panic!("{e}"));
+        }
+        if let Some(cfg_val) = load_config_file().terminal {
+            return Terminal::from_name(&cfg_val).unwrap_or_else(|e| panic!("{e}"));
+        }
+        Terminal::Alacritty { tmux: true }
+    })
+}
 
 static EDITOR: OnceLock<RwLock<Editor>> = OnceLock::new();
 
@@ -128,6 +140,7 @@ struct ConfigFile {
     #[serde(default)]
     card_commands: Vec<String>,
     editor: Option<String>,
+    terminal: Option<String>,
     #[serde(default)]
     editors: Vec<EditorOverrideEntry>,
     #[serde(default)]

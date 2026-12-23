@@ -92,12 +92,17 @@ pub fn wait_for_ready(port: u16, timeout: Duration) -> bool {
     false
 }
 
-pub fn daemon_for_port(_port: u16) -> TmuxSession {
-    todo!()
+pub fn daemon_for_port(port: u16) -> TmuxSession {
+    let socket = if port == 7117 {
+        "wormhole-daemon".to_string()
+    } else {
+        format!("wormhole-daemon-{port}")
+    };
+    TmuxSession::new(&socket, "wormhole")
 }
 
 pub fn daemon() -> TmuxSession {
-    TmuxSession::new("wormhole-daemon", "wormhole")
+    daemon_for_port(7117)
 }
 
 #[cfg(test)]

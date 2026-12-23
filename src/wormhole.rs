@@ -231,14 +231,14 @@ async fn route(
         "/shell" => project::shell_env(params.pwd.as_deref()),
         "/kv" => crate::kv::list_all_kv_fresh(),
         "/terminal/pane-directories" => Response::new(Body::from(
-            crate::tmux::visible_pane_directories().join("\n"),
+            crate::config::terminal().visible_pane_directories().join("\n"),
         )),
         "/terminal/focus" => cors_response(require_post(method, || {
             let message = params.message.clone();
             thread::spawn(move || {
-                crate::config::TERMINAL.focus();
+                crate::config::terminal().focus();
                 if let Some(msg) = message {
-                    crate::tmux::display_message(&msg);
+                    crate::config::terminal().display_message(&msg);
                 }
             });
             Response::builder()
@@ -612,8 +612,8 @@ fn run_in_terminal(
                 store.by_key(&crate::project::ProjectKey::parse(&pk))
             };
             if let Some(project) = existing {
-                if crate::tmux::focus_pane_running(&project, reuse_cmd) {
-                    crate::config::TERMINAL.focus();
+                if crate::config::terminal().focus_pane_running(&project, reuse_cmd) {
+                    crate::config::terminal().focus();
                     return;
                 }
             }
@@ -624,7 +624,7 @@ fn run_in_terminal(
         }
         // Something already running it wants focusing, not running again.
         if let Some(pid) = pid {
-            if crate::tmux::focus_pane_with_pid(pid) {
+            if crate::config::terminal().focus_pane_with_pid(pid) {
                 return;
             }
         }
@@ -634,7 +634,7 @@ fn run_in_terminal(
         };
         if let Some(project) = project {
             let dir = dir.unwrap_or_else(|| project.working_tree().to_string_lossy().to_string());
-            crate::tmux::run_in_pane(&project, &dir, &command);
+            crate::config::terminal().run_in_pane(&project, &dir, &command);
         }
     });
 
@@ -691,7 +691,7 @@ fn handle_conversation_resume(synced_file_path: &str) -> Response<Body> {
             // what it always did: the project's own working tree.
             let cwd = project.working_tree().to_string_lossy().to_string();
             let cmd = crate::conversations::resume_command(&sid);
-            crate::tmux::run_in_pane(&project, &cwd, &cmd);
+            crate::config::terminal().run_in_pane(&project, &cwd, &cmd);
         }
     });
 

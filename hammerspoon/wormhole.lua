@@ -108,9 +108,10 @@ function M.pin()
 end
 
 function M.toggleTerminal()
+    ring.hide()
     hs.http.asyncPost(M.host .. "/terminal/toggle", "", nil, function(status, body)
         if status ~= 200 then
-            hs.alert.show("wormhole toggle failed", 0.7)
+            hs.alert.show("wormhole toggle failed", 0.5)
             return
         end
         local ok, data = pcall(hs.json.decode, body)
@@ -119,9 +120,9 @@ function M.toggleTerminal()
         local img = hs.image.iconForFile(appPath)
         if img then
             img = img:size({ w = 64, h = 64 })
-            hs.alert.showWithImage(app, img, nil, nil, 0.7)
+            hs.alert.showWithImage(app, img, nil, nil, 0.5)
         else
-            hs.alert.show(app, 0.7)
+            hs.alert.show(app, 0.5)
         end
     end)
 end

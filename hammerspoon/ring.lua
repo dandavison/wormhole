@@ -29,8 +29,18 @@ local function render()
 
         local currentKey = ring[1] and ring[1].project_key
 
-        -- Lock display order on first show to prevent items jumping around
-        if not displayOrder then
+        -- Lock display order on first show to prevent items jumping around,
+        -- but rebuild if the active project set changed (e.g. terminal toggle).
+        local hasCurrent = false
+        if displayOrder and currentKey then
+            for _, item in ipairs(displayOrder) do
+                if item.project_key == currentKey then
+                    hasCurrent = true
+                    break
+                end
+            end
+        end
+        if not displayOrder or (currentKey and not hasCurrent) then
             displayOrder = {}
             local offset = n - math.floor(n / 2)
             for i = n, 1, -1 do
@@ -100,6 +110,8 @@ local function hide()
         alertId = nil
     end
 end
+
+M.hide = hide
 
 function M.previous()
     hs.http.asyncGet(M.host .. "/project/previous?active=true", nil, function()

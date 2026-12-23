@@ -221,6 +221,15 @@ async fn route(
         "/terminal" => Response::new(Body::from(crate::config::terminal().name())),
         "/terminal/toggle" => cors_response(require_post(method, || {
             let next = crate::config::toggle_terminal();
+            if matches!(next, crate::terminal::Terminal::Alacritty { tmux: true }) {
+                if let Some(active) = crate::tmux::active_window_name() {
+                    let key = crate::project::ProjectKey::parse(&active);
+                    let mut store = projects::lock();
+                    if store.by_key(&key).is_some() {
+                        store.apply(Mutation::Insert, &key);
+                    }
+                }
+            }
             Response::builder()
                 .header("Content-Type", "application/json")
                 .body(Body::from(

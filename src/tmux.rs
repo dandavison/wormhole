@@ -72,6 +72,17 @@ pub fn window_names() -> Vec<String> {
     list_windows().into_iter().map(|w| w.name).collect()
 }
 
+pub fn active_window_name() -> Option<String> {
+    let name = tmux_result(vec![
+        "display-message".to_string(),
+        "-p".to_string(),
+        "#W".to_string(),
+    ])
+    .ok()?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 pub fn exists(project: &Project) -> bool {
     get_window(&project.store_key().to_string()).is_some()
 }

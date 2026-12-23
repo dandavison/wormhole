@@ -120,9 +120,15 @@ function M.toggleTerminal()
         local img = hs.image.iconForFile(appPath)
         if img then
             img = img:size({ w = 64, h = 64 })
-            hs.alert.showWithImage(app, img, nil, nil, 0.5)
+            hs.alert.showWithImage(
+                app,
+                img,
+                { fadeInDuration = 0.05, fadeOutDuration = 0.1 },
+                hs.screen.mainScreen(),
+                0.5
+            )
         else
-            hs.alert.show(app, 0.5)
+            hs.alert.show(app, { fadeInDuration = 0.05, fadeOutDuration = 0.1 }, hs.screen.mainScreen(), 0.5)
         end
     end)
 end

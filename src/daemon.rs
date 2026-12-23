@@ -92,6 +92,21 @@ pub fn wait_for_ready(port: u16, timeout: Duration) -> bool {
     false
 }
 
+pub fn daemon_for_port(_port: u16) -> TmuxSession {
+    todo!()
+}
+
 pub fn daemon() -> TmuxSession {
     TmuxSession::new("wormhole-daemon", "wormhole")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_daemon_socket_is_port_scoped() {
+        assert_eq!(daemon_for_port(7117).socket, "wormhole-daemon");
+        assert_eq!(daemon_for_port(7118).socket, "wormhole-daemon-7118");
+    }
 }

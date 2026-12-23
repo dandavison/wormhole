@@ -14,6 +14,7 @@ mod project;
 mod project_path;
 mod projects;
 mod rename;
+mod rex;
 mod ring;
 mod serve_web;
 mod status;

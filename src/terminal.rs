@@ -2,14 +2,19 @@ use regex::Regex;
 
 use crate::{git, hammerspoon, project::Project, tmux, wezterm};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
 pub enum Terminal {
     Wezterm,
     Alacritty { tmux: bool },
+    Rex,
 }
 use Terminal::*;
 
 impl Terminal {
+    pub fn from_name(_name: &str) -> Result<Self, String> {
+        todo!()
+    }
     pub fn exists(&self, project: &Project) -> bool {
         match self {
             Alacritty { tmux: true } => tmux::exists(project),
@@ -58,6 +63,7 @@ impl Terminal {
         match self {
             Wezterm => "Wezterm",
             Alacritty { tmux: _ } => "Alacritty",
+            Rex => todo!(),
         }
     }
 }
@@ -143,5 +149,16 @@ mod tests {
         std::env::set_var("JIRA_INSTANCE", "testinst");
         assert_eq!(jira_url_for_name("wormhole"), None);
         assert_eq!(jira_url_for_name("temporal"), None);
+    }
+
+    #[test]
+    fn test_terminal_from_name() {
+        assert_eq!(Terminal::from_name("rex").unwrap(), Terminal::Rex);
+        assert_eq!(
+            Terminal::from_name("tmux").unwrap(),
+            Terminal::Alacritty { tmux: true }
+        );
+        assert!(Terminal::from_name("unknown").is_err());
+        assert_eq!(Terminal::Rex.application_name(), "Rex");
     }
 }

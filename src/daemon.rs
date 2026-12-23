@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -92,16 +93,59 @@ pub fn wait_for_ready(port: u16, timeout: Duration) -> bool {
     false
 }
 
-pub fn daemon_for_port(port: u16) -> TmuxSession {
-    let socket = if port == 7117 {
-        "wormhole-daemon".to_string()
-    } else {
-        format!("wormhole-daemon-{port}")
-    };
-    TmuxSession::new(&socket, "wormhole")
+/// Detached background daemon managed via PID and log files (no tmux required).
+pub struct Daemon {
+    pub pid_file: PathBuf,
+    pub log_file: PathBuf,
 }
 
-pub fn daemon() -> TmuxSession {
+impl Daemon {
+    pub fn for_port(_port: u16) -> Self {
+        todo!()
+    }
+
+    pub fn new(pid_file: PathBuf, log_file: PathBuf) -> Self {
+        Self { pid_file, log_file }
+    }
+
+    pub fn start(
+        &self,
+        _binary: &str,
+        _port: Option<u16>,
+        _working_dir: Option<&str>,
+        _envs: &[(&str, &str)],
+    ) -> Result<(), String> {
+        todo!()
+    }
+
+    pub fn spawn_command(
+        &self,
+        _program: &str,
+        _args: &[&str],
+        _working_dir: Option<&str>,
+        _envs: &[(&str, &str)],
+    ) -> Result<u32, String> {
+        todo!()
+    }
+
+    pub fn stop(&self) {
+        todo!()
+    }
+
+    pub fn is_running(&self) -> bool {
+        todo!()
+    }
+
+    pub fn attach(&self) -> Result<(), String> {
+        todo!()
+    }
+}
+
+pub fn daemon_for_port(port: u16) -> Daemon {
+    Daemon::for_port(port)
+}
+
+pub fn daemon() -> Daemon {
     daemon_for_port(7117)
 }
 
@@ -110,8 +154,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_daemon_socket_is_port_scoped() {
-        assert_eq!(daemon_for_port(7117).socket, "wormhole-daemon");
-        assert_eq!(daemon_for_port(7118).socket, "wormhole-daemon-7118");
+    fn test_daemon_paths_are_port_scoped() {
+        let d1 = daemon_for_port(7117);
+        let d2 = daemon_for_port(7118);
+        assert!(d1.pid_file.to_string_lossy().ends_with("wormhole-daemon.pid"));
+        assert!(d1.log_file.to_string_lossy().ends_with("wormhole-daemon.log"));
+        assert!(d2.pid_file.to_string_lossy().ends_with("wormhole-daemon-7118.pid"));
+        assert!(d2.log_file.to_string_lossy().ends_with("wormhole-daemon-7118.log"));
+    }
+
+    #[test]
+    fn test_daemon_start_and_stop_lifecycle() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = Daemon::new(dir.path().join("test.pid"), dir.path().join("test.log"));
+        assert!(!d.is_running());
+
+        let pid = d
+            .spawn_command("/bin/sh", &["-c", "echo hello-daemon; sleep 30"], None, &[])
+            .unwrap();
+        assert!(pid > 0);
+        assert!(d.is_running());
+
+        // Give the shell a moment to flush stdout to the log file.
+        thread::sleep(Duration::from_millis(100));
+        let log = std::fs::read_to_string(&d.log_file).unwrap();
+        assert!(log.contains("hello-daemon"), "unexpected log: {log:?}");
+
+        d.stop();
+        assert!(!d.is_running());
+        assert!(!d.pid_file.exists());
     }
 }

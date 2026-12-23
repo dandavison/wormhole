@@ -107,6 +107,25 @@ function M.pin()
     hs.http.asyncPost(M.host .. "/project/pin", "", nil, function() end)
 end
 
+function M.toggleTerminal()
+    hs.http.asyncPost(M.host .. "/terminal/toggle", "", nil, function(status, body)
+        if status ~= 200 then
+            hs.alert.show("wormhole toggle failed", 0.7)
+            return
+        end
+        local ok, data = pcall(hs.json.decode, body)
+        local app = (ok and data and data.app) or "Terminal"
+        local appPath = "/Applications/" .. app .. ".app"
+        local img = hs.image.iconForFile(appPath)
+        if img then
+            img = img:size({ w = 64, h = 64 })
+            hs.alert.showWithImage(app, img, nil, nil, 0.7)
+        else
+            hs.alert.show(app, 0.7)
+        end
+    end)
+end
+
 function M.openProject(name)
     hs.http.asyncGet(M.host .. "/project/switch/" .. name, nil, function() end)
 end
@@ -292,6 +311,7 @@ function M.bindKeys(keymap, opts)
     hs.hotkey.bind({ "cmd", "control" }, "up", M.editor)
     hs.hotkey.bind({ "cmd", "control" }, "down", M.terminal)
     hs.hotkey.bind({ "cmd", "control" }, ".", M.pin)
+    hs.hotkey.bind({ "cmd", "control" }, "w", M.toggleTerminal)
     hs.hotkey.bind({ "cmd", "alt" }, "k", M.createHotkeyOverlay(keymap))
     M.bindProjectHotkeys(keymap)
     ring.bind()

@@ -121,11 +121,18 @@ impl Terminal {
     }
 
     pub fn name(&self) -> &'static str {
-        todo!()
+        match self {
+            Wezterm => "wezterm",
+            Alacritty { tmux: _ } => "tmux",
+            Rex => "rex",
+        }
     }
 
     pub fn toggled(&self) -> Self {
-        todo!()
+        match self {
+            Rex => Alacritty { tmux: true },
+            _ => Rex,
+        }
     }
 }
 

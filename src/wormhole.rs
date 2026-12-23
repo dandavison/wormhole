@@ -218,6 +218,20 @@ async fn route(
             require_post_async(method, || async { doctor::close_editor_windows(req).await }).await
         }
         "/editor" => Response::new(Body::from(crate::config::editor().name())),
+        "/terminal" => Response::new(Body::from(crate::config::terminal().name())),
+        "/terminal/toggle" => cors_response(require_post(method, || {
+            let next = crate::config::toggle_terminal();
+            Response::builder()
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "terminal": next.name(),
+                        "app": next.application_name(),
+                    })
+                    .to_string(),
+                ))
+                .unwrap()
+        })),
         "/jira/sprint/list" => jira::sprint_list(),
         "/jira/sprint/show" => jira::sprint_show(),
         "/project/show" => project::show(None),

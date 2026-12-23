@@ -54,18 +54,30 @@ impl CanonicalName {
     }
 }
 
-static TERMINAL_CELL: OnceLock<Terminal> = OnceLock::new();
+static TERMINAL_CELL: OnceLock<RwLock<Terminal>> = OnceLock::new();
+
+fn terminal_cell() -> &'static RwLock<Terminal> {
+    TERMINAL_CELL.get_or_init(|| {
+        let initial = if let Ok(env_val) = std::env::var("WORMHOLE_TERMINAL") {
+            Terminal::from_name(&env_val).unwrap_or_else(|e| panic!("{e}"))
+        } else if let Some(cfg_val) = load_config_file().terminal {
+            Terminal::from_name(&cfg_val).unwrap_or_else(|e| panic!("{e}"))
+        } else {
+            Terminal::Alacritty { tmux: true }
+        };
+        RwLock::new(initial)
+    })
+}
 
 pub fn terminal() -> Terminal {
-    *TERMINAL_CELL.get_or_init(|| {
-        if let Ok(env_val) = std::env::var("WORMHOLE_TERMINAL") {
-            return Terminal::from_name(&env_val).unwrap_or_else(|e| panic!("{e}"));
-        }
-        if let Some(cfg_val) = load_config_file().terminal {
-            return Terminal::from_name(&cfg_val).unwrap_or_else(|e| panic!("{e}"));
-        }
-        Terminal::Alacritty { tmux: true }
-    })
+    *terminal_cell().read().unwrap()
+}
+
+pub fn toggle_terminal() -> Terminal {
+    let mut guard = terminal_cell().write().unwrap();
+    let next = guard.toggled();
+    *guard = next;
+    next
 }
 
 static EDITOR: OnceLock<RwLock<Editor>> = OnceLock::new();

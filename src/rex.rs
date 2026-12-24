@@ -141,8 +141,12 @@ struct SessionInspectResponse {
     windows: Vec<InspectWindow>,
 }
 
+const DELTA_TAB_LABEL: &str = "delta";
+
 #[derive(Deserialize)]
 struct InspectWindow {
+    #[serde(default)]
+    label: String,
     #[serde(default)]
     layers: Vec<InspectLayer>,
 }
@@ -424,6 +428,10 @@ pub fn open(project: &Project, select: bool) -> Result<(), String> {
         &vars,
     )?;
 
+    if crate::git::is_git_repo(&project.working_tree()) {
+        rex_vec(delta_tab_args(&session_id, &cwd, &vars))?;
+    }
+
     if select {
         select_session(&session_id)?;
     }
@@ -595,12 +603,89 @@ pub fn display_message(message: &str) {
     hammerspoon::alert(message);
 }
 
-pub fn session_has_window_label(_inspect_json: &str, _label: &str) -> Result<bool, String> {
-    todo!()
+pub fn session_has_window_label(inspect_json: &str, label: &str) -> Result<bool, String> {
+    let resp: SessionInspectResponse = serde_json::from_str(inspect_json)
+        .map_err(|e| format!("Failed to parse `rex session inspect --json`: {e}"))?;
+    Ok(resp.windows.iter().any(|w| w.label == label))
 }
 
-pub fn delta_tab_args(_session_id: &str, _cwd: &str, _vars: &ShellEnvVars) -> Vec<String> {
-    todo!()
+pub fn delta_tab_args(session_id: &str, cwd: &str, vars: &ShellEnvVars) -> Vec<String> {
+    let mut args = vec![
+        "window".to_string(),
+        "new".to_string(),
+        DELTA_TAB_LABEL.to_string(),
+        "-s".to_string(),
+        session_id.to_string(),
+        "-c".to_string(),
+        cwd.to_string(),
+        "--focus=false".to_string(),
+        "--shell=none".to_string(),
+        "--env".to_string(),
+        "GITU_SHOW_EDITOR=tui-editor".to_string(),
+    ];
+    args.extend(env_args(vars));
+    args.extend([
+        "--".to_string(),
+        "/bin/zsh".to_string(),
+        "-ic".to_string(),
+        "exec delta tui".to_string(),
+    ]);
+    args
+}
+
+/// Ensure every active Wormhole Rex session for a git repository has a `"delta"` tab.
+/// Returns `(project_key, actions, error)` entries for `wormhole doctor conform`.
+pub fn conform_sessions(dry_run: bool) -> Vec<(String, Vec<String>, Option<String>)> {
+    let sessions = match list_sessions() {
+        Ok(s) => s,
+        Err(e) => return vec![("rex".to_string(), Vec::new(), Some(e))],
+    };
+    let mut out = Vec::new();
+    for session in sessions {
+        let project = {
+            let store = crate::projects::lock();
+            store.by_key(&crate::project::ProjectKey::parse(&session.label))
+        };
+        let Some(project) = project else {
+            continue;
+        };
+        let working_tree = project.working_tree();
+        if !working_tree.is_dir() || !crate::git::is_git_repo(&working_tree) {
+            continue;
+        }
+        let inspect = match rex_result(&["session", "inspect", &session.id, "--json"]) {
+            Ok(json) => json,
+            Err(e) => {
+                out.push((session.label, Vec::new(), Some(e)));
+                continue;
+            }
+        };
+        match session_has_window_label(&inspect, DELTA_TAB_LABEL) {
+            Ok(true) => {}
+            Ok(false) => {
+                if dry_run {
+                    out.push((
+                        session.label,
+                        vec!["would create delta tab".to_string()],
+                        None,
+                    ));
+                } else {
+                    let cwd = working_tree.to_string_lossy().to_string();
+                    let vars = shell_env_vars(&project);
+                    match rex_vec(delta_tab_args(&session.id, &cwd, &vars)) {
+                        Ok(_) => out.push((
+                            session.label,
+                            vec!["created delta tab".to_string()],
+                            None,
+                        )),
+                        Err(e) => out.push((session.label, Vec::new(), Some(e))),
+                    }
+                }
+            }
+            Err(e) => out.push((session.label, Vec::new(), Some(e))),
+        }
+    }
+    out
 }
 
 #[cfg(test)]

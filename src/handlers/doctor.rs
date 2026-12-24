@@ -75,7 +75,7 @@ pub fn conform(dry_run: bool) -> Response<Body> {
     let repo_paths: Vec<_> = available.into_iter().collect();
 
     let worktree_dir = config::worktree_dir();
-    let results: Vec<ConformTaskResult> = repo_paths
+    let mut results: Vec<ConformTaskResult> = repo_paths
         .par_iter()
         .filter(|(_, path)| git::is_git_repo(path))
         .flat_map(|(name, path)| {
@@ -87,6 +87,23 @@ pub fn conform(dry_run: bool) -> Response<Body> {
                 .collect::<Vec<_>>()
         })
         .collect();
+
+    if matches!(config::terminal(), crate::terminal::Terminal::Rex) {
+        for (task, actions, error) in crate::rex::conform_sessions(dry_run) {
+            if let Some(existing) = results.iter_mut().find(|r| r.task == task) {
+                existing.actions.extend(actions);
+                if existing.error.is_none() {
+                    existing.error = error;
+                }
+            } else {
+                results.push(ConformTaskResult {
+                    task,
+                    actions,
+                    error,
+                });
+            }
+        }
+    }
 
     let orphans_removed: Vec<String> = repo_paths
         .par_iter()

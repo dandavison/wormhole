@@ -595,6 +595,14 @@ pub fn display_message(message: &str) {
     hammerspoon::alert(message);
 }
 
+pub fn session_has_window_label(_inspect_json: &str, _label: &str) -> Result<bool, String> {
+    todo!()
+}
+
+pub fn delta_tab_args(_session_id: &str, _cwd: &str, _vars: &ShellEnvVars) -> Vec<String> {
+    todo!()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -708,5 +716,34 @@ mod tests {
         assert!(info.all_pids.contains(&20092));
         assert!(info.all_pids.contains(&20080));
         assert!(info.all_pids.contains(&20076));
+    }
+
+    #[test]
+    fn test_session_has_window_label() {
+        let json = r#"{
+            "windows": [
+                {"label": "Window 1234", "layers": []},
+                {"label": "delta", "layers": []}
+            ]
+        }"#;
+        assert!(session_has_window_label(json, "delta").unwrap());
+        assert!(!session_has_window_label(json, "other").unwrap());
+    }
+
+    #[test]
+    fn test_delta_tab_args() {
+        let vars = ShellEnvVars {
+            project_name: "wormhole".into(),
+            project_dir: "/Users/dan/src/wormhole".into(),
+            jira_url: String::new(),
+            github_repo: "dandavison/wormhole".into(),
+            github_pr_url: String::new(),
+        };
+        let args = delta_tab_args("session:abc", "/Users/dan/src/wormhole", &vars);
+        assert_eq!(&args[0..7], &["window", "new", "delta", "-s", "session:abc", "-c", "/Users/dan/src/wormhole"]);
+        assert!(args.contains(&"--focus=false".to_string()));
+        assert!(args.contains(&"GITU_SHOW_EDITOR=tui-editor".to_string()));
+        let sep = args.iter().position(|a| a == "--").expect("missing --");
+        assert_eq!(&args[sep + 1..], &["/bin/zsh", "-ic", "exec delta tui"]);
     }
 }
